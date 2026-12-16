@@ -7,6 +7,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Page, expect, test } from '@playwright/test'
 import { chip, pick, runFixture, teardown } from './fixture'
+import { assertCleanTables, assertNoHorizontalOverflow } from './phoneLayout'
 import { settled, trackRequests } from './settled'
 
 const SILT = join(import.meta.dirname, '..', '..', 'target', 'debug', 'silt')
@@ -76,6 +77,8 @@ async function shoot(page: Page, name: string, ready: (page: Page) => Promise<vo
     await page.emulateMedia({ colorScheme: variant.colorScheme, reducedMotion: 'reduce' })
     await ready(page)
     await settled(page)
+    await assertCleanTables(page)
+    if (variant.width <= 767) await assertNoHorizontalOverflow(page)
     await expect(page).toHaveScreenshot(`${name}-${variant.name}.png`, {
       ...shotOptions(page),
       // The embedded type specimen rasterizes its own font slightly differently across machines.

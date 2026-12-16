@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { allThreads, compare, fixture, silt } from './fixture'
+import { assertCleanTables, assertNoHorizontalOverflow } from './phoneLayout'
 
 test('the prompt box undoes deleted text and restores its selection', async ({ page }) => {
   await page.goto(fixture().url)
@@ -103,6 +104,33 @@ test('lists threads and searches across compaction', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'clear status' })).toBeVisible()
   await page.getByRole('button', { name: 'clear status' }).click()
   await expect(page.getByRole('button', { name: 'clear status' })).toHaveCount(0)
+})
+
+test('All threads lays out cleanly on a phone and tablet', async ({ page }) => {
+  const { url } = fixture()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(url)
+  await page.getByRole('navigation', { name: 'tabs' }).getByRole('link', { name: 'Threads' }).click()
+  const threads = page.getByTestId('threads')
+  await expect(threads).toBeVisible()
+  const title = threads.getByRole('link', { name: 'Add a farewell' }).first()
+  await expect(title).toBeVisible()
+  await assertCleanTables(page)
+  await assertNoHorizontalOverflow(page)
+
+  const headers = await threads.locator('thead th').allInnerTexts()
+  expect(headers.map((text) => text.replace(/[↓↑]/g, '').trim().toLowerCase())).toEqual(['thread', 'last activity'])
+  const titleBox = await title.boundingBox()
+  expect(titleBox?.width ?? 0).toBeGreaterThanOrEqual(100)
+
+  await page.setViewportSize({ width: 800, height: 900 })
+  await allThreads(page)
+  await expect(threads.locator('thead th')).toHaveCount(3)
+  await assertCleanTables(page)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(threads.locator('thead th')).toHaveCount(7)
+  await assertCleanTables(page)
 })
 
 test('shows a thread with compaction, turn diffs and comments', async ({ page }) => {

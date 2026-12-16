@@ -217,6 +217,8 @@ test('a phone pairs with this machine over the network, once allowed here', asyn
   await page.getByRole('region', { name: 'iPhone' }).getByRole('button', { name: 'Sign out' }).click()
   await onPhone.reload()
   await expect(onPhone.getByRole('heading', { name: 'Pair this phone' })).toBeVisible()
+  await expect(onPhone.getByText(/not connected; reconnecting/)).toHaveCount(0)
+  await expect(onPhone.getByRole('navigation', { name: 'tabs' })).toHaveCount(0)
 
   // The code was used once; opening it again finds it used up.
   await phone.clearCookies()
