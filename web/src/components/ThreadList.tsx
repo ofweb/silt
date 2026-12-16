@@ -10,6 +10,7 @@ import { keys, message } from '../query'
 import { needsYou } from '../sections'
 import { MainScroll } from '../scroll'
 import { hosted } from '../served'
+import { usePhone, useWide } from '../shell'
 import { inBackground, inProgress, threadWhere } from '../threadLook'
 import { ago } from '../time'
 import { Avatar, EmptyState, Icon, Input, Skeleton, Tabs, Tag, type Tone, buttonClass, cx } from '../ui'
@@ -68,6 +69,8 @@ const ThreadRow = memo(function ThreadRow({
   depth,
   index,
   measure,
+  onPhone,
+  wide,
 }: {
   thread: ThreadSummary
   now: number
@@ -82,6 +85,8 @@ const ThreadRow = memo(function ThreadRow({
   /** Its place in the list, which the virtualizer measures it by. */
   index: number
   measure: (row: HTMLTableRowElement | null) => void
+  onPhone: boolean
+  wide: boolean
 }) {
   const state = threadState(thread, fromIt, recovered)
   const to = recovered ? ('/t/$id/reconcile' as const) : ('/t/$id' as const)
@@ -97,8 +102,8 @@ const ThreadRow = memo(function ThreadRow({
         (into || recovered) && 'bg-accent-tint hover:bg-accent-tint',
       )}
     >
-      <td className="py-1.5 pr-3 pl-3">
-        <span className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 18 }}>
+      <td className="py-1.5 pr-2 pl-2 md:pr-3 md:pl-3">
+        <span className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * (onPhone ? 12 : 18) }}>
           {depth > 0 && (
             <span aria-hidden="true" className="-mt-3 h-3.5 w-2.5 shrink-0 rounded-bl-sm border-b border-l border-line-strong" />
           )}
@@ -107,64 +112,77 @@ const ThreadRow = memo(function ThreadRow({
           ) : (
             <ThreadMark thread={thread} />
           )}
-          <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:gap-0">
             <Link to={to} params={{ id: thread.id }} className="truncate after:absolute after:inset-0">
               {thread.title ?? 'Untitled thread'}
             </Link>
-            <span className="relative truncate font-mono text-2xs text-fg-3">
-              <Link to="/t/$id" params={{ id: thread.id }} className="hover:text-fg-1" data-volatile>
-                {short(thread.id)}
-              </Link>
-              {thread.forked_from && (
-                <>
-                  {' · fork of '}
-                  <span data-volatile>{short(thread.forked_from)}</span>
-                </>
+            <span className="relative flex min-w-0 items-center gap-1.5 font-mono text-2xs text-fg-3">
+              {onPhone && state && (
+                <Tag tone={state.tone} className="shrink-0 font-sans">
+                  {state.label}
+                </Tag>
               )}
-              {` · ${thread.messages} ${thread.messages === 1 ? 'message' : 'messages'} · ${thread.edits} ${thread.edits === 1 ? 'edit' : 'edits'}`}
+              <span className="min-w-0 truncate">
+                <Link to="/t/$id" params={{ id: thread.id }} className="hover:text-fg-1" data-volatile>
+                  {short(thread.id)}
+                </Link>
+                {thread.forked_from && (
+                  <>
+                    {' · fork of '}
+                    <span data-volatile>{short(thread.forked_from)}</span>
+                  </>
+                )}
+                {` · ${thread.messages} ${thread.messages === 1 ? 'message' : 'messages'} · ${thread.edits} ${thread.edits === 1 ? 'edit' : 'edits'}`}
+              </span>
             </span>
           </span>
         </span>
       </td>
-      <td className="px-3 whitespace-nowrap">
-        {state ? (
-          <Tag tone={state.tone} className="font-sans">
-            {state.label}
-          </Tag>
-        ) : (
-          <span className="text-fg-3">—</span>
-        )}
-      </td>
-      <td className="px-3 whitespace-nowrap text-fg-2 max-md:hidden">{thread.agent ?? '—'}</td>
-      <td className="px-3 whitespace-nowrap text-fg-2 max-lg:hidden">{machine(thread)}</td>
-      <td className="px-3 max-lg:hidden">
-        {thread.collaborators.length > 0 ? (
-          <span
-            className="flex items-center gap-1.5 whitespace-nowrap text-fg-2"
-            title={`Shared with ${thread.collaborators.join(', ')}`}
-          >
-            <Avatar name={thread.collaborators[0]!} size={16} />
-            {thread.collaborators.join(', ')}
-          </span>
-        ) : (
-          <span className="text-fg-3">—</span>
-        )}
-      </td>
-      <td className="px-3 max-md:hidden">
-        {mr ? (
-          <Link
-            to="/mr/$id"
-            params={{ id: mr.id }}
-            className="relative z-10 flex min-w-0 items-center gap-1.5 text-xs text-fg-2 hover:text-fg-1"
-          >
-            <Icon name="merge" className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{into ? 'into this' : mr.title}</span>
-          </Link>
-        ) : (
-          <span className="text-fg-3">—</span>
-        )}
-      </td>
-      <td className="pr-3 pl-3 text-right font-mono text-2xs whitespace-nowrap text-fg-3">
+      {!onPhone && (
+        <td className="px-3 whitespace-nowrap">
+          {state ? (
+            <Tag tone={state.tone} className="font-sans">
+              {state.label}
+            </Tag>
+          ) : (
+            <span className="text-fg-3">—</span>
+          )}
+        </td>
+      )}
+      {wide && (
+        <>
+          <td className="px-3 whitespace-nowrap text-fg-2">{thread.agent ?? '—'}</td>
+          <td className="px-3 whitespace-nowrap text-fg-2">{machine(thread)}</td>
+          <td className="px-3">
+            {thread.collaborators.length > 0 ? (
+              <span
+                className="flex items-center gap-1.5 whitespace-nowrap text-fg-2"
+                title={`Shared with ${thread.collaborators.join(', ')}`}
+              >
+                <Avatar name={thread.collaborators[0]!} size={16} />
+                {thread.collaborators.join(', ')}
+              </span>
+            ) : (
+              <span className="text-fg-3">—</span>
+            )}
+          </td>
+          <td className="px-3">
+            {mr ? (
+              <Link
+                to="/mr/$id"
+                params={{ id: mr.id }}
+                className="relative z-10 flex min-w-0 items-center gap-1.5 text-xs text-fg-2 hover:text-fg-1"
+              >
+                <Icon name="merge" className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{into ? 'into this' : mr.title}</span>
+              </Link>
+            ) : (
+              <span className="text-fg-3">—</span>
+            )}
+          </td>
+        </>
+      )}
+      <td className="pr-2 pl-2 text-right font-mono text-2xs whitespace-nowrap text-fg-3 md:pr-3 md:pl-3">
         <span data-volatile>{ago(thread.last_ms, now)}</span>
         <ThreadActions thread={thread} title={thread.title ?? 'Untitled thread'} actions={actions} />
       </td>
@@ -248,6 +266,9 @@ export function ThreadList() {
   const [text, setText] = useState('')
   const [sort, setSort] = useState<Sort>('last')
   const [descending, setDescending] = useState(true)
+  const onPhone = usePhone()
+  const wide = useWide()
+  const columns = onPhone ? 2 : wide ? 7 : 3
   const workspace = useWorkspace()
   const me = status.data?.servers?.[0]?.user ?? ''
   const all = useMemo(() => (threads.data ?? []).filter((thread) => inWorkspace(thread, workspace)), [threads.data, workspace])
@@ -345,39 +366,70 @@ export function ThreadList() {
           <table className="w-full table-fixed border-collapse text-sm">
             <colgroup>
               <col />
-              <col className="w-36" />
-              <col className="w-24 max-md:hidden" />
-              <col className="w-28 max-lg:hidden" />
-              <col className="w-32 max-lg:hidden" />
-              <col className="w-52 max-md:hidden" />
+              {!onPhone && <col className="w-36" />}
+              {wide && (
+                <>
+                  <col className="w-24" />
+                  <col className="w-28" />
+                  <col className="w-32" />
+                  <col className="w-52" />
+                </>
+              )}
               <col className="w-32" />
             </colgroup>
             <thead className="border-b border-line">
               <tr>
-                <SortHeading id="title" sort={sort} descending={descending} onSort={onSort} className={HEADING}>
+                <SortHeading
+                  id="title"
+                  sort={sort}
+                  descending={descending}
+                  onSort={onSort}
+                  className={cx(HEADING, 'max-md:px-2')}
+                >
                   Thread
                 </SortHeading>
-                <th scope="col" className={HEADING}>
-                  State
-                </th>
-                <th scope="col" className={cx(HEADING, 'max-md:hidden')}>
-                  Agent
-                </th>
-                <th scope="col" className={cx(HEADING, 'max-lg:hidden')}>
-                  Machine
-                </th>
-                <th scope="col" className={cx(HEADING, 'max-lg:hidden')}>
-                  Shared
-                </th>
-                <th scope="col" className={cx(HEADING, 'max-md:hidden')}>
-                  Merge request
-                </th>
-                <SortHeading id="last" sort={sort} descending={descending} onSort={onSort} className={cx(HEADING, 'text-right')}>
+                {!onPhone && (
+                  <th scope="col" className={HEADING}>
+                    State
+                  </th>
+                )}
+                {wide && (
+                  <>
+                    <th scope="col" className={HEADING}>
+                      Agent
+                    </th>
+                    <th scope="col" className={HEADING}>
+                      Machine
+                    </th>
+                    <th scope="col" className={HEADING}>
+                      Shared
+                    </th>
+                    <th scope="col" className={HEADING}>
+                      Merge request
+                    </th>
+                  </>
+                )}
+                <SortHeading
+                  id="last"
+                  sort={sort}
+                  descending={descending}
+                  onSort={onSort}
+                  className={cx(HEADING, 'text-right max-md:px-2')}
+                >
                   Last activity
                 </SortHeading>
               </tr>
             </thead>
-            <Lines lines={lines} now={now} nameOf={nameOf} mrs={mrs.data} recoveries={status.data?.recoveries} />
+            <Lines
+              lines={lines}
+              now={now}
+              nameOf={nameOf}
+              mrs={mrs.data}
+              recoveries={status.data?.recoveries}
+              columns={columns}
+              onPhone={onPhone}
+              wide={wide}
+            />
           </table>
         )}
       </div>
@@ -406,12 +458,18 @@ function Lines({
   nameOf,
   mrs,
   recoveries,
+  columns,
+  onPhone,
+  wide,
 }: {
   lines: Line[]
   now: number
   nameOf: (repo: string) => string
   mrs: MrSummary[] | undefined
   recoveries: { recovery: string }[] | undefined
+  columns: number
+  onPhone: boolean
+  wide: boolean
 }) {
   const scroll = useContext(MainScroll)
   const top = useRef<HTMLTableSectionElement>(null)
@@ -464,7 +522,7 @@ function Lines({
       <tbody ref={top} aria-hidden="true">
         {before > 0 && (
           <tr>
-            <td colSpan={7} className="p-0" style={{ height: before }} />
+            <td colSpan={columns} className="p-0" style={{ height: before }} />
           </tr>
         )}
       </tbody>
@@ -473,7 +531,7 @@ function Lines({
           {drawn.map(({ line, index }) =>
             line.kind === 'project' ? (
               <tr key={lineKey(line)} data-index={index} ref={virtual.measureElement}>
-                <th colSpan={7} scope="rowgroup" className="px-3 pt-3 pb-1 text-left font-normal">
+                <th colSpan={columns} scope="rowgroup" className="px-2 pt-3 pb-1 text-left font-normal md:px-3">
                   <span className="flex items-baseline gap-2">
                     <span className="font-mono font-medium text-fg-1">{nameOf(repo)}</span>
                     <span className="font-mono text-2xs text-fg-3">
@@ -494,6 +552,8 @@ function Lines({
                 recovered={recovered.has(line.thread.id)}
                 index={index}
                 measure={virtual.measureElement}
+                onPhone={onPhone}
+                wide={wide}
               />
             ),
           )}
@@ -502,7 +562,7 @@ function Lines({
       {after > 0 && (
         <tbody aria-hidden="true">
           <tr>
-            <td colSpan={7} className="p-0" style={{ height: after }} />
+            <td colSpan={columns} className="p-0" style={{ height: after }} />
           </tr>
         </tbody>
       )}
