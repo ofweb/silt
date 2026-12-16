@@ -108,8 +108,70 @@ pub(crate) fn pair_routes(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/pair", get(enter))
         .route("/pair/{code}", get(pair))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/claim/{token}", get(claim))
         .route("/fonts/{name}", get(pages::font))
         .with_state(shared)
+}
+
+/// Web app manifest for the LAN listener: when fetched with a paired phone's
+/// cookie, embeds a short-lived one-time claim token in `start_url` so a newly
+/// added iOS Home Screen app starts paired despite its isolated cookie jar.
+async fn manifest(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    let base = silt_web::Assets::get("manifest.webmanifest")
+        .and_then(|file| serde_json::from_slice::<serde_json::Value>(&file.data).ok())
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "name": "Silt",
+                "short_name": "Silt",
+                "start_url": "./",
+                "scope": "./",
+                "display": "standalone",
+            })
+        });
+    let mut manifest = base;
+    if let Some(caller) = cookie(&headers, SESSION_COOKIE).and_then(|token| shared.phone_by_token(&token)) {
+        let token = shared.pairing.lock().expect("lock").start_handoff(&caller.phone, now_ms());
+        if let Some(object) = manifest.as_object_mut() {
+            object.insert("start_url".to_owned(), serde_json::Value::String(format!("./claim/{token}")));
+        }
+    }
+    let body = serde_json::to_vec(&manifest).unwrap_or_default();
+    (
+        [
+            (header::CONTENT_TYPE, "application/manifest+json; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::VARY, "Cookie"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Exchanges a one-time manifest handoff token for a session cookie in the
+/// Home Screen app's container, then lands on `/`. Already-paired launches
+/// skip the token and go straight to `/`.
+async fn claim(State(shared): State<Arc<Shared>>, headers: HeaderMap, Path(token): Path<String>) -> Response {
+    let mut response = Redirect::to("/").into_response();
+    if let Ok(value) = "no-store".parse() {
+        response.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    if cookie(&headers, SESSION_COOKIE).and_then(|session| shared.phone_by_token(&session)).is_some() {
+        return response;
+    }
+    let claimed = {
+        let mut phones = shared.phones.write().expect("lock");
+        shared.pairing.lock().expect("lock").claim_handoff(&token, &mut phones, now_ms())
+    };
+    if let Some((session, _phone)) = claimed {
+        let _ = shared.save_phones();
+        shared.announce();
+        let (name, value) = set_cookie(SESSION_COOKIE, &session, "/", SESSION_SECONDS);
+        if let Ok(value) = value.parse() {
+            response.headers_mut().append(name, value);
+        }
+    }
+    response
 }
 
 async fn enter(Query(typed): Query<Typed>) -> Response {

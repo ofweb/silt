@@ -220,7 +220,7 @@ impl Shared {
         Some(Caller { phone: phone.id.clone(), capabilities: phone.capabilities })
     }
 
-    fn save_phones(&self) -> std::io::Result<()> {
+    pub(crate) fn save_phones(&self) -> std::io::Result<()> {
         *self.seen_dirty.lock().expect("lock") = false;
         self.phones.read().expect("lock").save(&self.dir)
     }

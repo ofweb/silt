@@ -13,6 +13,10 @@ const PHONES_FILE: &str = "phones.json";
 pub(crate) const CODE_TTL_MS: i64 = 10 * 60 * 1000;
 /// How long a phone's ask waits for the person.
 pub(crate) const ASK_TTL_MS: i64 = 10 * 60 * 1000;
+/// How long a Home Screen manifest handoff token stays valid.
+pub(crate) const HANDOFF_TTL_MS: i64 = 10 * 60 * 1000;
+/// Unused handoff tokens kept per paired phone, so repeated manifest fetches stay bounded.
+const MAX_HANDOFFS_PER_PHONE: usize = 4;
 /// Letters a person reads and types without mixing up: no 0, O, 1, I, L or U.
 const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
 pub(crate) const CODE_LENGTH: usize = 8;
@@ -205,11 +209,22 @@ pub(crate) enum PairError {
     NoAsk,
 }
 
+/// A one-time token placed in `manifest.webmanifest`'s `start_url` for a
+/// paired phone, so a newly added Home Screen app inherits pairing on iOS
+/// despite its isolated cookie jar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Handoff {
+    token_hash: String,
+    source_phone: String,
+    made_ms: i64,
+}
+
 /// The code on show and the asks it brought.
 #[derive(Debug, Default)]
 pub(crate) struct Pairing {
     pub(crate) code: Option<Code>,
     pub(crate) asks: Vec<Ask>,
+    handoffs: Vec<Handoff>,
 }
 
 impl Pairing {
@@ -226,6 +241,7 @@ impl Pairing {
             self.code = None;
         }
         self.asks.retain(|ask| ask.made_ms + ASK_TTL_MS > now_ms);
+        self.handoffs.retain(|handoff| handoff.made_ms + HANDOFF_TTL_MS > now_ms);
     }
 
     /// A phone opened `code`: the code is used up, and the person is asked.
@@ -291,6 +307,50 @@ impl Pairing {
     /// The asks still waiting for the person.
     pub(crate) fn waiting(&self) -> impl Iterator<Item = &Ask> {
         self.asks.iter().filter(|ask| ask.state == AskState::Waiting)
+    }
+
+    /// Mints a short-lived single-use handoff token for `source_phone`, for
+    /// `manifest.webmanifest`'s `start_url`.
+    pub(crate) fn start_handoff(&mut self, source_phone: &str, now_ms: i64) -> String {
+        self.expire(now_ms);
+        let mut count = self.handoffs.iter().filter(|handoff| handoff.source_phone == source_phone).count();
+        if count >= MAX_HANDOFFS_PER_PHONE {
+            self.handoffs.retain(|handoff| {
+                if handoff.source_phone == source_phone && count >= MAX_HANDOFFS_PER_PHONE {
+                    count -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let token = new_token();
+        self.handoffs.push(Handoff { token_hash: hash(&token), source_phone: source_phone.to_owned(), made_ms: now_ms });
+        token
+    }
+
+    /// Exchanges a one-time handoff `token` for a new paired session inheriting
+    /// the source phone's capabilities, as long as the source phone is still paired.
+    pub(crate) fn claim_handoff(&mut self, token: &str, phones: &mut PhoneBook, now_ms: i64) -> Option<(String, Phone)> {
+        self.expire(now_ms);
+        let hashed = hash(token);
+        let index = self.handoffs.iter().position(|handoff| same(&handoff.token_hash, &hashed))?;
+        let handoff = self.handoffs.remove(index);
+        let source = phones.phones.iter().find(|phone| phone.id == handoff.source_phone)?.clone();
+        let base =
+            if source.name.contains("Home Screen") { source.name.clone() } else { format!("{} (Home Screen)", source.name) };
+        let session = new_token();
+        let phone = Phone {
+            id: new_token()[..16].to_owned(),
+            name: phones.unique_name(&base),
+            token_hash: hash(&session),
+            capabilities: source.capabilities,
+            created_ms: now_ms,
+            last_seen_ms: now_ms,
+            push: None,
+        };
+        phones.phones.push(phone.clone());
+        Some((session, phone))
     }
 }
 
@@ -395,5 +455,35 @@ mod tests {
         assert_eq!(describe(pixel), "Android · Chrome 142");
         assert_eq!(describe(firefox), "Android · Firefox 144");
         assert_eq!(describe("curl/8"), "A device");
+    }
+
+    #[test]
+    fn a_manifest_handoff_pairs_a_home_screen_session_once() {
+        let (mut pairing, mut phones, now) = (Pairing::default(), PhoneBook::default(), 1_000);
+        let code = pairing.start(Capabilities::PHONE, now);
+        let (_, ask) = pairing.ask(&code.code, "iPhone · Safari 19".into(), "192.168.1.41".into(), now).unwrap();
+        let source = pairing.answer(&ask.id, true, &mut phones, now).unwrap().unwrap();
+
+        let handoff = pairing.start_handoff(&source.id, now);
+        let (session, claimed) = pairing.claim_handoff(&handoff, &mut phones, now + 1).expect("claimed");
+        assert_eq!(claimed.name, "iPhone (Home Screen)");
+        assert_eq!(claimed.capabilities, source.capabilities);
+        assert_eq!(phones.by_token(&session).unwrap().id, claimed.id);
+        assert!(pairing.claim_handoff(&handoff, &mut phones, now + 2).is_none(), "single-use");
+
+        let expired = pairing.start_handoff(&source.id, now);
+        assert!(pairing.claim_handoff(&expired, &mut phones, now + HANDOFF_TTL_MS).is_none(), "expired");
+
+        // Bounded per phone: minting more than MAX_HANDOFFS_PER_PHONE drops the oldest.
+        let oldest = pairing.start_handoff(&source.id, now);
+        for step in 0..MAX_HANDOFFS_PER_PHONE {
+            pairing.start_handoff(&source.id, now + i64::try_from(step + 1).unwrap());
+        }
+        assert!(pairing.claim_handoff(&oldest, &mut phones, now + 10).is_none(), "evicted");
+
+        // Revoking the source phone invalidates any pending handoff from it.
+        let pending = pairing.start_handoff(&source.id, now + 20);
+        phones.remove(&source.id);
+        assert!(pairing.claim_handoff(&pending, &mut phones, now + 21).is_none(), "source revoked");
     }
 }

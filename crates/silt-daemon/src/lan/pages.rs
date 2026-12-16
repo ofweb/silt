@@ -47,11 +47,15 @@ pub(crate) fn escape(text: &str) -> String {
 /// A page titled `title`, with `body`, HTML its caller escaped; `refresh`
 /// looks again after that many seconds, for a page waiting on the person.
 pub(crate) fn page(status: StatusCode, title: &str, body: &str, refresh: Option<u32>) -> Response {
+    page_with_head(status, title, "", body, refresh)
+}
+
+fn page_with_head(status: StatusCode, title: &str, head: &str, body: &str, refresh: Option<u32>) -> Response {
     let refresh = refresh.map(|seconds| format!(r#"<meta http-equiv="refresh" content="{seconds}">"#)).unwrap_or_default();
     let html = format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{refresh}
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="no-referrer">{head}
 <title>{title} · Silt</title>
 <style>{NOUS}{STYLE}</style></head><body><main><span class="mark" aria-hidden="true">silt</span><h1>{title}</h1>{body}</main></body></html>"#,
         title = escape(title),
@@ -63,7 +67,7 @@ pub(crate) fn page(status: StatusCode, title: &str, body: &str, refresh: Option<
             (header::CACHE_CONTROL, "no-store"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'",
+                "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'",
             ),
         ],
         html,
@@ -261,15 +265,16 @@ pub(crate) fn paired(machine: &str, platform: Platform, can: &str, trust: &str) 
     let (machine, can, trust) = (escape(machine), escape(can), escape(trust));
     let install = match platform {
         Platform::Apple => {
-            "Add Silt to your Home Screen first: Share › Add to Home Screen. Then open it from there and turn notifications on."
+            "In Safari, tap Share › Add to Home Screen (other iPhone browsers don’t offer it). Open Silt from your Home Screen within 10 minutes to stay signed in and turn notifications on."
         }
         Platform::Android => {
             "Open Silt and turn notifications on. Add it to your Home Screen from the browser's menu to open it like an app."
         }
     };
-    page(
+    page_with_head(
         StatusCode::OK,
         "Paired",
+        r#"<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/icon.svg">"#,
         &format!(
             r#"<p class="lead">This phone can now {can} on {machine}.</p>
 <div class="note"><b>Get notified when an agent needs you</b>{install}</div>

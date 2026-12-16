@@ -203,7 +203,7 @@ export function Layout() {
           />
         )}
         <main ref={scroll} inert={sidebarShown || undefined} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <Reconnecting />
+          {!unpaired && <Reconnecting />}
           <ErrorBoundary>
             <MainScroll.Provider value={scroll}>
               <Drawer.Provider value={{ open: sidebarShown, toggle: () => setSidebarShown(!sidebarShown) }}>
@@ -213,7 +213,7 @@ export function Layout() {
           </ErrorBoundary>
         </main>
       </div>
-      <TabBar />
+      {!unpaired && <TabBar />}
       <Palette />
       <Toaster />
       <SwitchFailures />

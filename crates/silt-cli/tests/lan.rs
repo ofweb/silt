@@ -128,6 +128,10 @@ fn a_phone_on_the_network_pairs_with_no_server_and_may_do_only_what_it_was_given
 
     let phone = Phone::new(root.path(), "phone", &machine, &host, port);
     assert_eq!(phone.get("/api/threads").0, 401, "unpaired");
+    let (status, manifest) = phone.get("/manifest.webmanifest");
+    assert_eq!(status, 200, "{manifest}");
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["start_url"], "./", "unpaired manifest carries no claim token");
     let (status, _) = {
         let output = Command::new("curl")
             .args(["-s", "--noproxy", "*", "-k", "-o", "/dev/null", "-w", "%{http_code}"])
@@ -164,6 +168,27 @@ fn a_phone_on_the_network_pairs_with_no_server_and_may_do_only_what_it_was_given
     // Paired: it reads, and is refused what it wasn't given.
     let (status, threads) = phone.get("/api/threads");
     assert_eq!(status, 200, "{threads}");
+
+    // Manifest handoff: a paired browser's manifest carries a one-time claim
+    // URL so an isolated Home Screen container starts paired.
+    let (status, manifest) = phone.get("/manifest.webmanifest");
+    assert_eq!(status, 200, "{manifest}");
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    let start_url = manifest["start_url"].as_str().expect("start_url");
+    assert!(start_url.starts_with("./claim/"), "{start_url}");
+    let claim_path = start_url.trim_start_matches('.');
+    let home_screen = Phone::new(root.path(), "home-screen", &machine, &host, port);
+    assert_eq!(home_screen.get("/api/threads").0, 401, "isolated jar starts unpaired");
+    assert_eq!(home_screen.get(claim_path).0, 303, "claim redirects to / with a session cookie");
+    assert_eq!(home_screen.get("/api/threads").0, 200, "Home Screen app is paired");
+    // Re-launching the Home Screen icon later keeps its session without creating another phone.
+    let phones_before = machine.web("GET", "/api/lan", None)["phones"].as_array().unwrap().len();
+    assert_eq!(home_screen.get(claim_path).0, 303);
+    assert_eq!(machine.web("GET", "/api/lan", None)["phones"].as_array().unwrap().len(), phones_before);
+    // A second unpaired browser cannot reuse the spent claim token.
+    let stranger = Phone::new(root.path(), "stranger", &machine, &host, port);
+    assert_eq!(stranger.get(claim_path).0, 303);
+    assert_eq!(stranger.get("/api/threads").0, 401, "claim token is single-use");
     let (status, me) = phone.get("/api/lan/me");
     assert_eq!(status, 200, "{me}");
     let me: Value = serde_json::from_str(&me).unwrap();

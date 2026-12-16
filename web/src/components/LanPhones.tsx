@@ -358,7 +358,7 @@ function Pair({
             <span className="font-mono break-all" data-volatile>
               {url.replace(/\/[^/]+$/, '')}
             </span>{' '}
-            and type the code.
+            and type the code. On an iPhone, use Safari if you want to add Silt to your Home Screen and get notifications.
           </li>
           {without && (
             <li>
@@ -757,7 +757,7 @@ export function LanNotifyBanner() {
       </div>
       <p className="text-xs text-fg-2">
         {installable
-          ? 'Add Silt to your Home Screen first: Share › Add to Home Screen. Then open it from there to turn notifications on.'
+          ? 'In Safari, tap Share › Add to Home Screen (other iPhone browsers don’t offer it). Open Silt from your Home Screen within 10 minutes to stay signed in and turn notifications on.'
           : `${me.data.machine} notifies this phone when an agent waits on a permission or a plan, or stops with an error, while it’s on this network.`}
       </p>
       <div className="flex gap-2">
@@ -832,12 +832,18 @@ export function LanUnpaired() {
       <span className="text-display font-medium tracking-[-0.04em]">silt</span>
       <h1 className="text-lg font-medium">Pair this phone</h1>
       <p className="text-sm text-fg-2">
-        This phone isn’t paired with this machine, or was signed out. On the machine, open Settings › Devices and sync, then Pair
-        a phone under Phones on this network, and scan the code.
+        This browser isn’t paired with this machine, or was signed out. On an iPhone, each browser and Home Screen app keeps its
+        own sign-in.
       </p>
-      <a className="text-sm text-accent-fg" href="/pair">
-        I have a code
-      </a>
+      <p className="text-sm text-fg-2">
+        On the machine, open Settings › Devices and sync, then Pair a phone under Phones on this network, and scan or type the
+        code.
+      </p>
+      <div>
+        <a className={buttonClass('primary')} href="/pair">
+          I have a code
+        </a>
+      </div>
     </div>
   )
 }
