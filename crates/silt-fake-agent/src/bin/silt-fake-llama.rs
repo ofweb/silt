@@ -14,7 +14,8 @@
 //!   results come back. A JSON object `{"repeat": n, "calls": [...]}` makes
 //!   those calls in n steps running, whatever the last message is, before
 //!   it answers. Each step that calls a tool thinks first, as
-//!   `reasoning_content`.
+//!   `reasoning_content`, and as OpenRouter's signed `reasoning_details`,
+//!   in two fragments of one block.
 //! - Images in a chat need `--mmproj`, as llama.cpp's do; a reply after
 //!   results that brought one says `(saw a <W>x<H> image)`, read from the
 //!   PNG.
@@ -319,6 +320,11 @@ async fn chat(State(served): State<Arc<Served>>, request: Request) -> Response {
     if !calls.is_empty() {
         let names: Vec<&str> = calls.iter().filter_map(|call| call["function"]["name"].as_str()).collect();
         events.push(chunk(json!({"reasoning_content": format!("I'll call {}.", names.join(", "))}), Value::Null));
+        for fragment in [json!({"text": "I'll call "}), json!({"text": names.join(", "), "signature": "fake-signature"})] {
+            let mut block = json!({"type": "reasoning.text", "index": 0});
+            block.as_object_mut().expect("object").extend(fragment.as_object().cloned().unwrap_or_default());
+            events.push(chunk(json!({"reasoning_details": [block]}), Value::Null));
+        }
     }
     if !reply.is_empty() {
         events.extend(words(&reply).into_iter().map(|word| chunk(json!({"content": word}), Value::Null)));

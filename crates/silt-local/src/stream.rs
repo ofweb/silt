@@ -26,11 +26,14 @@ impl Events {
 }
 
 /// What one streamed chunk adds.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Piece {
     pub text: Option<String>,
     /// What a reasoning model thinks before it answers.
     pub thought: Option<String>,
+    /// OpenRouter's reasoning blocks, possibly signed or encrypted, as they
+    /// stream: fragments [`merge`] puts together.
+    pub details: Vec<Value>,
     pub usage: Option<Usage>,
     /// Pieces of the tool calls being written, by their place in the list.
     pub calls: Vec<CallPiece>,
@@ -66,6 +69,7 @@ pub fn piece(payload: &str) -> Piece {
     Piece {
         text: nonempty(&delta["content"]),
         thought: nonempty(&delta["reasoning_content"]).or_else(|| nonempty(&delta["reasoning"])),
+        details: delta["reasoning_details"].as_array().cloned().unwrap_or_default(),
         calls: delta["tool_calls"]
             .as_array()
             .into_iter()
@@ -85,6 +89,32 @@ pub fn piece(payload: &str) -> Piece {
         }),
         done: false,
         failed: !chunk["error"].is_null() || chunk["choices"][0]["finish_reason"] == "error",
+    }
+}
+
+/// Adds a streamed reasoning block to those so far: a fragment of the last
+/// block, of its type and place, extends its text; any other starts one.
+/// Blocks must go back to the model whole and in order.
+pub fn merge(blocks: &mut Vec<Value>, fragment: Value) {
+    const GROWS: [&str; 3] = ["text", "summary", "data"];
+    let Some(last) = blocks.last_mut().and_then(Value::as_object_mut) else {
+        blocks.push(fragment);
+        return;
+    };
+    let Value::Object(fragment) = fragment else { return };
+    let same = |key: &str| fragment.get(key).is_none_or(Value::is_null) || fragment.get(key) == last.get(key);
+    if fragment.get("type") != last.get("type") || !same("index") || !same("id") {
+        blocks.push(Value::Object(fragment));
+        return;
+    }
+    for (key, value) in fragment {
+        match (last.get_mut(&key), &value) {
+            (Some(Value::String(so_far)), Value::String(more)) if GROWS.contains(&key.as_str()) => so_far.push_str(more),
+            (_, Value::Null) => {}
+            _ => {
+                last.insert(key, value);
+            }
+        }
     }
 }
 
@@ -116,6 +146,31 @@ mod tests {
         assert!(piece(r#"{"choices":[{"finish_reason":"error"}]}"#).failed);
         assert_eq!(piece("garbage"), Piece::default());
         assert_eq!(piece(r#"{"choices":[{"delta":{"content":""}}]}"#).text, None);
+    }
+
+    #[test]
+    fn reasoning_blocks_are_put_together_from_their_fragments() {
+        let chunks = [
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"Let me ","index":0,"format":"x"}]}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"look.","index":0,"id":null}]}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"","index":0,"signature":"sig"}]}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.encrypted","data":"abc","index":1}]}}]}"#,
+            r#"{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"Again","index":2}]}}]}"#,
+        ];
+        let mut blocks = Vec::new();
+        for chunk in chunks {
+            for fragment in piece(chunk).details {
+                merge(&mut blocks, fragment);
+            }
+        }
+        assert_eq!(
+            blocks,
+            [
+                serde_json::json!({"type":"reasoning.text","text":"Let me look.","index":0,"format":"x","signature":"sig"}),
+                serde_json::json!({"type":"reasoning.encrypted","data":"abc","index":1}),
+                serde_json::json!({"type":"reasoning.text","text":"Again","index":2}),
+            ]
+        );
     }
 
     #[test]

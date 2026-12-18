@@ -80,10 +80,23 @@ fn modes(current: &str) -> SessionModeState {
     SessionModeState::new(current.to_owned(), available)
 }
 
-fn settings(models: &[Listed], current: &str) -> Vec<SessionConfigOption> {
+/// The model to pick, and how hard the current one reasons where it lets
+/// that be chosen: the session's effort while the model takes it, else the
+/// model's default.
+fn settings(models: &[Listed], current: &str, effort: Option<&str>) -> Vec<SessionConfigOption> {
     if models.is_empty() {
         return Vec::new();
     }
+    let reasoning = models.iter().find(|model| model.id == current).filter(|model| !model.efforts.is_empty()).map(|model| {
+        let chosen = effort
+            .filter(|effort| model.efforts.iter().any(|offered| offered == effort))
+            .or(model.default_effort.as_deref())
+            .unwrap_or(&model.efforts[0]);
+        let choices: Vec<_> =
+            model.efforts.iter().map(|effort| SessionConfigSelectOption::new(effort.clone(), effort_name(effort))).collect();
+        SessionConfigOption::select(EFFORT, "Reasoning", chosen.to_owned(), choices)
+            .category(SessionConfigOptionCategory::ThoughtLevel)
+    });
     let choices: Vec<SessionConfigSelectOption> = models
         .iter()
         .map(|model| {
@@ -93,7 +106,21 @@ fn settings(models: &[Listed], current: &str) -> Vec<SessionConfigOption> {
             )
         })
         .collect();
-    vec![SessionConfigOption::select("model", "Model", current.to_owned(), choices).category(SessionConfigOptionCategory::Model)]
+    std::iter::once(
+        SessionConfigOption::select("model", "Model", current.to_owned(), choices).category(SessionConfigOptionCategory::Model),
+    )
+    .chain(reasoning)
+    .collect()
+}
+
+const EFFORT: &str = "reasoning";
+
+fn effort_name(effort: &str) -> String {
+    match effort {
+        "none" => "Off".into(),
+        "xhigh" => "Extra high".into(),
+        other => other[..1].to_uppercase() + &other[1..],
+    }
 }
 
 /// The model a session uses: its own choice while it's still here, else
@@ -205,7 +232,7 @@ pub async fn serve(home: PathBuf, computer: Option<Computer>) -> agent_client_pr
                 responder.respond(
                     NewSessionResponse::new(SessionId::new(id))
                         .modes(modes(FIRST_MODE))
-                        .config_options(settings(&models, &current)),
+                        .config_options(settings(&models, &current, None)),
                 )
             },
             agent_client_protocol::on_receive_request!(),
@@ -237,9 +264,10 @@ pub async fn serve(home: PathBuf, computer: Option<Computer>) -> agent_client_pr
                 let models = listed(gateway.as_ref()).await;
                 let current = chosen(&models, conversation.model.as_deref()).map(|model| model.id.clone()).unwrap_or_default();
                 let mode = conversation.mode.clone().unwrap_or_else(|| FIRST_MODE.to_owned());
+                let options = settings(&models, &current, conversation.effort.as_deref());
                 let session = Session { cwd: request.cwd, file, conversation, cancel: None, measured: None };
                 loading.lock().expect("lock").sessions.insert(id, session);
-                responder.respond(LoadSessionResponse::new().modes(modes(&mode)).config_options(settings(&models, &current)))
+                responder.respond(LoadSessionResponse::new().modes(modes(&mode)).config_options(options))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -270,19 +298,33 @@ pub async fn serve(home: PathBuf, computer: Option<Computer>) -> agent_client_pr
                 };
                 let gateway = configured.lock().expect("lock").gateway.clone();
                 let models = listed(gateway.as_ref()).await;
-                if request.config_id.to_string() != "model" || !models.iter().any(|model| model.id == value) {
-                    return responder.respond_with_error(Error::invalid_params().data("no such setting"));
-                }
-                let file = {
+                let session_id = request.session_id.to_string();
+                let Some(conversation) =
+                    configured.lock().expect("lock").sessions.get(&session_id).map(|session| session.conversation.clone())
+                else {
+                    return responder.respond_with_error(Error::invalid_params().data("no such session"));
+                };
+                let current = chosen(&models, conversation.model.as_deref());
+                let entry = match request.config_id.to_string().as_str() {
+                    "model" if models.iter().any(|model| model.id == value) => Entry::Model { id: value },
+                    EFFORT if current.is_some_and(|model| model.efforts.contains(&value)) => Entry::Effort { id: value },
+                    _ => return responder.respond_with_error(Error::invalid_params().data("no such setting")),
+                };
+                let (file, conversation) = {
                     let mut state = configured.lock().expect("lock");
-                    let Some(session) = state.sessions.get_mut(&request.session_id.to_string()) else {
+                    let Some(session) = state.sessions.get_mut(&session_id) else {
                         return responder.respond_with_error(Error::invalid_params().data("no such session"));
                     };
-                    session.conversation.apply(Entry::Model { id: value.clone() });
-                    session.file.clone()
+                    session.conversation.apply(entry.clone());
+                    (session.file.clone(), session.conversation.clone())
                 };
-                append(&file, &Entry::Model { id: value.clone() }).await.map_err(internal)?;
-                responder.respond(SetSessionConfigOptionResponse::new(settings(&models, &value)))
+                append(&file, &entry).await.map_err(internal)?;
+                let current = chosen(&models, conversation.model.as_deref()).map(|model| model.id.clone()).unwrap_or_default();
+                responder.respond(SetSessionConfigOptionResponse::new(settings(
+                    &models,
+                    &current,
+                    conversation.effort.as_deref(),
+                )))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -390,11 +432,12 @@ async fn turn(
                 }
             })
             .await;
-        let (reply, reasoning, calls, usage) = match streamed {
-            Ok(Ended::Done { text, reasoning, calls, usage }) => (text, reasoning, calls, usage),
+        let (reply, reasoning, details, calls, usage) = match streamed {
+            Ok(Ended::Done { text, reasoning, details, calls, usage }) => (text, reasoning, details, calls, usage),
+            // Blocks cut short can't go back: they must be the model's whole output.
             Ok(Ended::Cancelled { text, reasoning }) => {
                 stop = StopReason::Cancelled;
-                (text, reasoning, Vec::new(), None)
+                (text, reasoning, Vec::new(), Vec::new(), None)
             }
             // The estimate was short: make room, whatever it says, and ask again once.
             Err(failed) if failed.overflow && !retried => {
@@ -406,13 +449,17 @@ async fn turn(
                 notify(
                     connection,
                     &session,
-                    SessionUpdate::AgentMessageChunk(text(format!("The local model failed: {failed}"))),
+                    SessionUpdate::AgentMessageChunk(text(if std::env::var_os("SILT_ROUTER_SOCKET").is_some() {
+                        format!("The model failed: {failed}")
+                    } else {
+                        format!("The local model failed: {failed}")
+                    })),
                 )?;
                 break;
             }
         };
         retried = false;
-        conversation = record(state, &id, &file, Entry::Said(Message::answer(reply, calls.clone(), reasoning))).await?;
+        conversation = record(state, &id, &file, Entry::Said(Message::answer(reply, calls.clone(), reasoning, details))).await?;
         if let Some(usage) = usage {
             let uncached = usage.prompt.saturating_sub(usage.cached);
             turn_input = turn_input.saturating_add(uncached);
@@ -666,7 +713,36 @@ mod tests {
     use super::*;
 
     fn model(id: &str) -> Listed {
-        Listed { id: id.to_owned(), name: String::new(), context: 4096, vision: false, architecture: None }
+        Listed {
+            id: id.to_owned(),
+            name: String::new(),
+            context: 4096,
+            vision: false,
+            architecture: None,
+            efforts: Vec::new(),
+            default_effort: None,
+        }
+    }
+
+    #[test]
+    fn reasoning_is_offered_only_for_a_model_that_lists_efforts() {
+        let reasoner = Listed {
+            efforts: vec!["high".into(), "low".into(), "none".into()],
+            default_effort: Some("high".into()),
+            ..model("r")
+        };
+        let models = [model("plain"), reasoner];
+        assert_eq!(settings(&models, "plain", Some("low")).len(), 1);
+        let current = |effort| {
+            let options = settings(&models, "r", effort);
+            serde_json::to_value(&options[1]).unwrap()["currentValue"].clone()
+        };
+        assert_eq!(current(None), "high", "the model's default");
+        assert_eq!(current(Some("low")), "low");
+        assert_eq!(current(Some("xhigh")), "high", "an effort the model doesn't take falls back");
+        assert_eq!(effort_name("none"), "Off");
+        assert_eq!(effort_name("xhigh"), "Extra high");
+        assert_eq!(effort_name("max"), "Max");
     }
 
     #[test]

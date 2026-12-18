@@ -153,7 +153,15 @@ mod tests {
     }
 
     fn model(name: &str, architecture: Option<&str>) -> Listed {
-        Listed { id: "m".into(), name: name.into(), context: 4096, vision: true, architecture: architecture.map(str::to_owned) }
+        Listed {
+            id: "m".into(),
+            name: name.into(),
+            context: 4096,
+            vision: true,
+            architecture: architecture.map(str::to_owned),
+            efforts: Vec::new(),
+            default_effort: None,
+        }
     }
 
     #[test]

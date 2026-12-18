@@ -5,7 +5,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::conversation::Call;
-use crate::stream::{CallPiece, Events, Piece, Usage, piece};
+use crate::stream::{CallPiece, Events, Piece, Usage, merge, piece};
 
 /// Ends once the turn is cancelled; a channel whose sender is gone never
 /// cancels.
@@ -25,6 +25,11 @@ pub struct Listed {
     pub vision: bool,
     /// Its GGUF architecture, such as `qwen3vl`.
     pub architecture: Option<String>,
+    /// The reasoning efforts it takes, such as `high`; none for a model
+    /// that doesn't reason, or reasons as it likes.
+    pub efforts: Vec<String>,
+    /// The effort it reasons with when asked for none.
+    pub default_effort: Option<String>,
 }
 
 impl Listed {
@@ -43,7 +48,7 @@ pub struct Gateway {
 /// How a streamed turn ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
-    Done { text: String, reasoning: String, calls: Vec<Call>, usage: Option<Usage> },
+    Done { text: String, reasoning: String, details: Vec<Value>, calls: Vec<Call>, usage: Option<Usage> },
     Cancelled { text: String, reasoning: String },
 }
 
@@ -144,6 +149,13 @@ impl Gateway {
                     context: model["context"].as_u64().unwrap_or(0),
                     vision: model["vision"].as_bool().unwrap_or_default(),
                     architecture: model["architecture"].as_str().map(str::to_owned),
+                    efforts: model["efforts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|effort| effort.as_str().map(str::to_owned))
+                        .collect(),
+                    default_effort: model["default_effort"].as_str().map(str::to_owned),
                 })
             })
             .collect())
@@ -176,6 +188,7 @@ impl Gateway {
         let mut events = Events::default();
         let mut text = String::new();
         let mut reasoning = String::new();
+        let mut details = Vec::new();
         let mut calls = Vec::new();
         let mut usage = None;
         loop {
@@ -195,13 +208,16 @@ impl Gateway {
                     return Err(Failed::other("The model provider interrupted the response."));
                 }
                 if piece.done {
-                    return Ok(Ended::Done { text, reasoning, calls: finished(calls), usage });
+                    return Ok(Ended::Done { text, reasoning, details, calls: finished(calls), usage });
                 }
                 if let Some(more) = &piece.text {
                     text.push_str(more);
                 }
                 if let Some(thought) = &piece.thought {
                     reasoning.push_str(thought);
+                }
+                for fragment in &piece.details {
+                    merge(&mut details, fragment.clone());
                 }
                 for call in &piece.calls {
                     gather(&mut calls, call);
@@ -210,7 +226,7 @@ impl Gateway {
                 on(&piece);
             }
         }
-        Ok(Ended::Done { text, reasoning, calls: finished(calls), usage })
+        Ok(Ended::Done { text, reasoning, details, calls: finished(calls), usage })
     }
 
     /// A whole answer at once, for a summary.

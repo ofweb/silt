@@ -1,3 +1,4 @@
 - Browse OpenRouter models and compare provider prices in the composer. Pick a model the current agent offers and check key usage and available credits.
 - Connect 1Password references for OpenRouter's inference and billing keys in Settings › OpenRouter.
 - Choose **Silt (OpenRouter)** to try Silt’s built-in agent with a remote model and ask before commands. Local only workspaces block it.
+- Silt (OpenRouter) keeps a reasoning model's reasoning across tool calls and lets you choose how hard it reasons.

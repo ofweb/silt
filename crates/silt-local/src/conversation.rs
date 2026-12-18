@@ -68,11 +68,23 @@ pub struct Message {
     /// so a model that plans across tool calls keeps its plan.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reasoning: String,
+    /// OpenRouter's reasoning blocks, which may be signed or encrypted, sent
+    /// back exactly as they came in place of `reasoning`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_details: Vec<Value>,
 }
 
 impl Message {
     pub fn said(role: Role, text: impl Into<String>) -> Self {
-        Self { role, text: text.into(), calls: Vec::new(), answers: None, images: Vec::new(), reasoning: String::new() }
+        Self {
+            role,
+            text: text.into(),
+            calls: Vec::new(),
+            answers: None,
+            images: Vec::new(),
+            reasoning: String::new(),
+            reasoning_details: Vec::new(),
+        }
     }
 
     pub fn result(call: &str, text: impl Into<String>) -> Self {
@@ -86,8 +98,8 @@ impl Message {
     }
 
     /// The model's answer, with the calls it made and what it thought first.
-    pub fn answer(text: String, calls: Vec<Call>, reasoning: String) -> Self {
-        Self { calls, reasoning, ..Self::said(Role::Assistant, text) }
+    pub fn answer(text: String, calls: Vec<Call>, reasoning: String, reasoning_details: Vec<Value>) -> Self {
+        Self { calls, reasoning, reasoning_details, ..Self::said(Role::Assistant, text) }
     }
 
     /// The message's text, then its images where they're `shown`, else a
@@ -122,7 +134,9 @@ impl Message {
                 })
                 .collect();
         }
-        if reasoning && !self.reasoning.is_empty() {
+        if reasoning && !self.reasoning_details.is_empty() {
+            wire["reasoning_details"] = Value::Array(self.reasoning_details.clone());
+        } else if reasoning && !self.reasoning.is_empty() {
             wire["reasoning_content"] = Value::String(self.reasoning.clone());
         }
         wire
@@ -149,6 +163,10 @@ pub enum Entry {
         id: String,
     },
     Mode {
+        id: String,
+    },
+    /// How hard the model reasons, as one of the efforts it lists says.
+    Effort {
         id: String,
     },
 }
@@ -237,6 +255,7 @@ pub struct Conversation {
     pub said: Vec<Message>,
     pub model: Option<String>,
     pub mode: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl Conversation {
@@ -271,6 +290,7 @@ impl Conversation {
             }
             Entry::Model { id } => self.model = Some(id),
             Entry::Mode { id } => self.mode = Some(id),
+            Entry::Effort { id } => self.effort = Some(id),
         }
     }
 
@@ -332,7 +352,8 @@ impl Conversation {
     }
 
     /// The next request, streamed, with its usage at the end, offering
-    /// `tools` when there are any, and showing images when the model sees.
+    /// `tools` when there are any, showing images when the model sees, and
+    /// asking for the session's effort when one was chosen.
     pub fn request(&self, model: &str, tools: Option<&Value>, offered: Offered, seeing: bool) -> Value {
         let offered = if tools.is_some() { offered } else { Offered::Nothing };
         let mut request = json!({
@@ -343,6 +364,9 @@ impl Conversation {
         });
         if let Some(tools) = tools {
             request["tools"] = tools.clone();
+        }
+        if let Some(effort) = &self.effort {
+            request["reasoning"] = json!({"effort": effort});
         }
         request
     }
@@ -450,7 +474,7 @@ mod tests {
         let mut conversation = Conversation::default();
         conversation.apply(said(Role::User, "read it"));
         let call = Call { id: "c1".into(), name: "read_file".into(), arguments: r#"{"path":"a"}"#.into() };
-        conversation.apply(Entry::Said(Message::answer(String::new(), vec![call], "I'll read a".into())));
+        conversation.apply(Entry::Said(Message::answer(String::new(), vec![call], "I'll read a".into(), Vec::new())));
         conversation.apply(Entry::Said(Message::result("c1", "1: x")));
         let tools = json!([{"type": "function"}]);
         let request = conversation.request("m", Some(&tools), Offered::Tools, false);
@@ -459,6 +483,26 @@ mod tests {
         assert_eq!(request["messages"][2]["tool_calls"][0]["function"]["name"], "read_file");
         assert_eq!(request["messages"][2]["reasoning_content"], "I'll read a", "the call's follow-up carries its reasoning");
         assert_eq!(request["messages"][3], json!({"role": "tool", "tool_call_id": "c1", "content": "1: x"}));
+        assert!(request.get("reasoning").is_none(), "no effort asked for until one is chosen");
+    }
+
+    #[test]
+    fn reasoning_blocks_go_back_unchanged_and_the_effort_is_kept() {
+        let blocks = vec![json!({"type": "reasoning.encrypted", "data": "opaque", "index": 0})];
+        let call = Call { id: "c1".into(), name: "read_file".into(), arguments: "{}".into() };
+        let answer = Message::answer(String::new(), vec![call], "summary".into(), blocks.clone());
+        let lines: String = [said(Role::User, "go"), Entry::Said(answer), Entry::Effort { id: "low".into() }]
+            .iter()
+            .map(|entry| serde_json::to_string(entry).unwrap() + "\n")
+            .collect();
+        let conversation = Conversation::replay(&lines);
+        assert_eq!(conversation.effort.as_deref(), Some("low"));
+        let request = conversation.request("openrouter/a/b", None, Offered::Nothing, false);
+        assert_eq!(request["reasoning"], json!({"effort": "low"}));
+        assert_eq!(request["messages"][2]["reasoning_details"], json!(blocks));
+        assert!(request["messages"][2].get("reasoning_content").is_none(), "the blocks stand in for the text");
+        let summary = conversation.compaction_request("m");
+        assert!(summary.is_none_or(|summary| !summary.to_string().contains("opaque")));
     }
 
     fn image(n: u8) -> Image {
@@ -524,7 +568,12 @@ mod tests {
         let mut conversation = Conversation::default();
         for index in 0..3 {
             conversation.apply(said(Role::User, &format!("u{index}")));
-            conversation.apply(Entry::Said(Message::answer(format!("a{index}"), Vec::new(), format!("thought {index}"))));
+            conversation.apply(Entry::Said(Message::answer(
+                format!("a{index}"),
+                Vec::new(),
+                format!("thought {index}"),
+                Vec::new(),
+            )));
         }
         let lines: String = conversation
             .said
@@ -540,7 +589,12 @@ mod tests {
     }
 
     fn call(id: &str) -> Message {
-        Message::answer(String::new(), vec![Call { id: id.into(), name: "run".into(), arguments: "{}".into() }], String::new())
+        Message::answer(
+            String::new(),
+            vec![Call { id: id.into(), name: "run".into(), arguments: "{}".into() }],
+            String::new(),
+            Vec::new(),
+        )
     }
 
     #[test]
@@ -577,6 +631,7 @@ mod tests {
                 Call { id: "z".into(), name: "run".into(), arguments: "{}".into() },
             ],
             String::new(),
+            Vec::new(),
         )));
         for id in ["x", "y", "z"] {
             turn.apply(Entry::Said(Message::result(id, "done")));

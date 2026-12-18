@@ -110,9 +110,17 @@ mod relay {
         if out["stream"] == true {
             out["stream_options"] = json!({"include_usage":true});
         }
+        let effort = &body["reasoning"]["effort"];
+        if effort.is_string() && model["efforts"].as_array().is_some_and(|efforts| efforts.contains(effort)) {
+            out["reasoning"] = json!({"effort": effort});
+        }
         for message in out["messages"].as_array_mut()? {
-            if let Some(thought) = message.as_object_mut()?.remove("reasoning_content") {
-                message["reasoning"] = thought;
+            let message = message.as_object_mut()?;
+            // Blocks, where the model gave them, carry the same reasoning signed.
+            if let Some(thought) = message.remove("reasoning_content")
+                && !message.get("reasoning_details").is_some_and(|details| details.as_array().is_some_and(|d| !d.is_empty()))
+            {
+                message.insert("reasoning".into(), thought);
             }
         }
         Some(out)
@@ -160,11 +168,16 @@ mod relay {
         let item = catalog["data"].as_array()?.iter().find(|m| {
             m["id"] == id && m["supported_parameters"].as_array().is_some_and(|params| params.iter().any(|p| p == "tools"))
         })?;
+        let efforts: Vec<&str> =
+            item["reasoning"]["supported_efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let default = item["reasoning"]["default_effort"].as_str().filter(|effort| efforts.contains(effort));
         Some(json!({
             "id":format!("openrouter/{id}"),
             "name":item["name"],
             "context":item["context_length"].as_u64().filter(|n|*n>0).unwrap_or(8192),
-            "vision":false
+            "vision":false,
+            "efforts":efforts,
+            "default_effort":default
         }))
     }
 
@@ -304,6 +317,28 @@ mod relay {
             body["model"] = model["id"].clone();
             let sent = request(&model, &mut body).unwrap();
             assert_eq!(sent, json!({"model":"a/b","messages":[],"stream":false}));
+        }
+
+        #[test]
+        fn passes_reasoning_on_and_only_an_effort_the_model_takes() {
+            let catalog = json!({"data":[{"id":"a/b","supported_parameters":["tools","reasoning"],
+                "reasoning":{"supported_efforts":["high","low","none"],"default_effort":"high"}}]});
+            let model = describe(&catalog, "a/b").unwrap();
+            assert_eq!(model["efforts"], json!(["high", "low", "none"]));
+            assert_eq!(model["default_effort"], "high");
+            let blocks = json!([{"type":"reasoning.encrypted","data":"x"}]);
+            let mut body = json!({"model":"openrouter/a/b","reasoning":{"effort":"low","max_tokens":9},"messages":[
+                {"role":"assistant","content":"","reasoning_content":"plain"},
+                {"role":"assistant","content":"","reasoning_content":"sum","reasoning_details":blocks}]});
+            let sent = request(&model, &mut body.clone()).unwrap();
+            assert_eq!(sent["reasoning"], json!({"effort":"low"}));
+            assert_eq!(sent["messages"][0], json!({"role":"assistant","content":"","reasoning":"plain"}));
+            assert_eq!(sent["messages"][1], json!({"role":"assistant","content":"","reasoning_details":blocks}));
+            body["reasoning"]["effort"] = json!("max");
+            assert!(request(&model, &mut body).unwrap().get("reasoning").is_none());
+            let plain = describe(&json!({"data":[{"id":"a/c","supported_parameters":["tools"]}]}), "a/c").unwrap();
+            assert_eq!(plain["efforts"], json!([]));
+            assert!(plain["default_effort"].is_null());
         }
     }
 }

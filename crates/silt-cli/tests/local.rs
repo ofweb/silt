@@ -195,6 +195,17 @@ fn the_local_agent_works_with_its_tools_and_asks_before_it_writes() {
     let sent = requests(&laptop.agents.join("logs/model-requests.jsonl"));
     let tools = &sent[0]["body"]["tools"];
     assert!(tools.as_array().is_some_and(|tools| tools.iter().any(|tool| tool["function"]["name"] == "grep")), "{tools}");
+    let answered = sent
+        .iter()
+        .filter_map(|request| request["body"]["messages"].as_array())
+        .flatten()
+        .find(|message| message["role"] == "assistant" && message["tool_calls"].is_array());
+    let block = json!([{"type": "reasoning.text", "index": 0, "text": "I'll call write", "signature": "fake-signature"}]);
+    assert_eq!(
+        answered.map(|message| &message["reasoning_details"]),
+        Some(&block),
+        "the model's signed reasoning goes back whole"
+    );
 }
 
 #[test]
@@ -457,9 +468,9 @@ fn a_long_tool_loop_on_a_small_context_makes_room_and_finishes() {
     assert!(sent.iter().any(|request| request["body"]["stream"] != true), "and then summarized");
     let carried = streamed.iter().any(|request| {
         request["body"]["messages"].as_array().is_some_and(|messages| {
-            messages
-                .iter()
-                .any(|message| message["tool_calls"].is_array() && message["reasoning_content"] == "I'll call read_file.")
+            messages.iter().any(|message| {
+                message["tool_calls"].is_array() && message["reasoning_details"][0]["text"] == "I'll call read_file"
+            })
         })
     });
     assert!(carried, "a call's reasoning goes back with it");
