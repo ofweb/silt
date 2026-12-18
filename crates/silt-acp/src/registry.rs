@@ -483,6 +483,18 @@ pub fn local_agent(silt: &Path) -> AgentInfo {
     }
 }
 
+/// A distinct identity keeps remote sessions outside the local-only allowlist.
+pub const ROUTER_AGENT: &str = "silt-openrouter";
+
+pub fn router_agent(silt: &Path) -> AgentInfo {
+    AgentInfo {
+        id: ROUTER_AGENT.into(),
+        name: "Silt (OpenRouter)".into(),
+        description: "Experimental. Silt sends prompts and tool results to the selected OpenRouter model.".into(),
+        ..local_agent(silt)
+    }
+}
+
 /// The optional in-process Pi SDK adapter, separate from the registry's pi-acp.
 pub const OPENMA: &str = "openma-pi";
 
@@ -511,10 +523,11 @@ pub fn openma(data: &Path) -> Option<AgentInfo> {
 /// Every agent to offer: custom ones first, then the registry's.
 pub fn all(data_dir: &Path) -> Vec<AgentInfo> {
     let mut agents = custom(data_dir);
+    agents.retain(|a| a.id != ROUTER_AGENT);
     if !agents.iter().any(|a| a.id == OPENMA) {
         agents.extend(openma(data_dir));
     }
-    agents.extend(cached(data_dir).into_iter().filter(|a| a.id != OPENMA));
+    agents.extend(cached(data_dir).into_iter().filter(|a| a.id != OPENMA && a.id != ROUTER_AGENT));
     agents
 }
 

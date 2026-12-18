@@ -8,7 +8,7 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
-function setup() {
+function setup(native = false) {
   const id = 'deepseek/deepseek-v4-flash'
   const pricing = { prompt: '0.00000007', completion: '0.00000014' }
   vi.spyOn(api, 'routerModels').mockResolvedValue([
@@ -28,14 +28,15 @@ function setup() {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <AgentSettings
+        nativeRouter={native}
         routerWorkspace="default"
         settings={[
           {
             id: 'model',
             name: 'Model',
             category: 'model',
-            current: 'default',
-            choices: [{ id: 'openrouter/' + id, name: 'Flash', description: null }],
+            current: native ? '' : 'default',
+            choices: native ? [] : [{ id: 'openrouter/' + id, name: 'Flash', description: null }],
           },
         ]}
         onSetting={onSetting}
@@ -71,4 +72,18 @@ test('catalogue survives denied billing and does not substitute another model', 
   expect(await screen.findByText(/does not list/)).toBeInTheDocument()
   expect(screen.queryByText(/Use model/)).toBeNull()
   expect(change).not.toHaveBeenCalled()
+})
+
+test('the built-in remote agent chooses a tool model without an installed agent catalogue', async () => {
+  const change = setup(true)
+  fireEvent.click(screen.getByText('Choose OpenRouter model'))
+  await screen.findByText('Flash')
+  expect(screen.queryByText('Other')).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByText('Other'))
+  expect(await screen.findByText(/requires a model/)).toBeInTheDocument()
+  fireEvent.click(screen.getByText(/← Models/))
+  fireEvent.click(screen.getByText('Flash'))
+  fireEvent.click(await screen.findByText(/Use model/))
+  expect(change).toHaveBeenCalledWith('model', 'openrouter/deepseek/deepseek-v4-flash')
 })

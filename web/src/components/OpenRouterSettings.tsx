@@ -102,8 +102,8 @@ export function OpenRouterSettings() {
           the same account.
         </p>
         <p>
-          The inference reference takes priority over OPENROUTER_API_KEY for Pi and the account view. Leave it blank to use the
-          environment.
+          The inference reference takes priority over OPENROUTER_API_KEY for Silt (OpenRouter), Pi and the account view. Leave it
+          blank to use the environment.
         </p>
         {invalid && <p role="alert">Enter an op://vault/item/field reference. Never paste a key here.</p>}
         <div className="flex flex-wrap gap-2">
@@ -125,6 +125,13 @@ export function OpenRouterSettings() {
       </section>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      <section className="flex flex-col items-start gap-3">
+        <h3 className="font-medium text-fg-1">Silt (OpenRouter) · Experimental</h3>
+        <p>
+          Choose Silt (OpenRouter) in a new thread or chat, then pick a model with tool support. Silt runs its built-in agent in
+          the sandbox and sends prompts and tool results to OpenRouter. Requires Gateway or Full network access on Linux or macOS.
+        </p>
+      </section>
       <section className="flex flex-col items-start gap-3">
         <h3 className="font-medium text-fg-1">Pi (OpenMA)</h3>
         <p>

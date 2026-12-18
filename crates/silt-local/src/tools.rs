@@ -466,6 +466,9 @@ async fn command(root: &Path, input: &Value, cancel: watch::Receiver<bool>) -> O
         shell.arg("-c");
         shell
     };
+    if std::env::var_os("SILT_ROUTER_SOCKET").is_some() {
+        shell.env_remove("SILT_ROUTER_SOCKET").env_remove("SILT_MODEL_TOKEN");
+    }
     shell.arg(line).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = match shell.spawn() {
         Ok(child) => child,

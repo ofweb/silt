@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { checkedBySilt, nextPermission, ownModes, presetForOwnMode, startSettings, startingValue } from '../agentState'
 import { type AgentSetting, api, type Preset, type SandboxChoice } from '../api'
-import { agentRefused, capOf, modeRefused, agentPresetRefused, OPENMA, OPENMA_NOTICE, within } from '../rules'
+import { agentRefused, capOf, modeRefused, agentPresetRefused, ROUTER_AGENT, OPENMA, OPENMA_NOTICE, within } from '../rules'
 import { useWorkspace } from '../workspace'
 import { ATTACH, useAttachments } from '../attachments'
 import { NEW_CHAT_DRAFT, useDraft } from '../drafts'
@@ -81,6 +81,8 @@ export function NewChat() {
   const settings = startSettings(seen?.settings ?? [], modes)
   const settingValue = (setting: AgentSetting) =>
     startingValue(setting, chosenSettings[setting.id], workspace?.workspace.defaults.agents?.[agent]?.settings?.[setting.id])
+  const needsRouterModel =
+    agent === ROUTER_AGENT && !settings.some((s) => s.id === 'model' && settingValue(s)?.startsWith('openrouter/'))
   const { attached, add, remove, clear, busy, failure } = useAttachments()
   // A start asked for while files upload, which goes once they're there (ADR 0121).
   const startOnceUploaded = useRef<boolean | null>(null)
@@ -92,7 +94,7 @@ export function NewChat() {
   const synced = (status.data?.servers?.length ?? 0) > 0
 
   const start = (background: boolean) => {
-    if (needsFull) return
+    if (needsFull || needsRouterModel) return
     setError(undefined)
     if (failure) {
       setError(failure)
@@ -183,7 +185,7 @@ export function NewChat() {
     start(background)
   })
 
-  const ready = !needsFull && !starting && Boolean(agent)
+  const ready = !needsRouterModel && !needsFull && !starting && Boolean(agent)
   const send = useHeldSend(choices.isPending, ready, () => start(false))
   return (
     <Page title="New chat" flush label="new chat">
@@ -269,6 +271,7 @@ export function NewChat() {
                   }
                 />
                 <AgentSettings
+                  nativeRouter={agent === ROUTER_AGENT}
                   routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
                   settings={settings}
                   value={settingValue}
@@ -296,6 +299,13 @@ export function NewChat() {
             <p className="mt-1 px-0.5 text-xs text-warn-fg">
               No agent CLI is on the daemon's <code className="font-mono">PATH</code>. Install one, such as Claude Code, then run{' '}
               <code className="font-mono">silt daemon stop</code> so the next start finds it.
+            </p>
+          )}
+          {agent === ROUTER_AGENT && (
+            <p className="px-1 text-xs text-fg-2">
+              {(sandboxed ?? workspace?.effective.silt_sandbox)
+                ? 'Experimental · Prompts and tool results go to OpenRouter. Stop the agent to change models.'
+                : 'Enable Silt’s sandbox to use OpenRouter with Silt.'}
             </p>
           )}
           {pi && (

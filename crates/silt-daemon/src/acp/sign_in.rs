@@ -400,11 +400,13 @@ impl Core {
             run.computer,
         ));
         let isolated = self.research.role(thread).isolated();
+        let model = run.model();
         let started_as = RunStart {
             agent: &run.info.id,
             token: &run.token,
             workspace: &workspace,
             local_model: local_model.as_ref(),
+            router_model: model.as_ref().map(|(id, _)| id.as_str()),
             computer,
             isolated,
         };

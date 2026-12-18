@@ -4,11 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const SYSTEM: &str = "You are Silt's local assistant, answering on a model that runs on this machine. \
-Answer plainly and to the point, in Markdown where it helps.";
-
-pub const SYSTEM_WITH_TOOLS: &str = "You are Silt's local assistant, a coding agent on a model that runs on this machine. \
-You work in the project folder you were started in, with tools to read, search, edit and write files there and to run \
+const CODING: &str = "You work in the project folder you were started in, with tools to read, search, edit and write files there and to run \
 commands. Look before you change anything, change only what the task needs, and say plainly what you did. Paths are \
 relative to the project folder.";
 
@@ -278,11 +274,20 @@ impl Conversation {
         }
     }
 
-    fn system(&self, offered: Offered) -> String {
+    fn system(&self, offered: Offered, model: &str) -> String {
+        let (assistant, location) = if model.starts_with("openrouter/") {
+            ("assistant", "a remote model through OpenRouter")
+        } else {
+            ("local assistant", "a model that runs on this machine")
+        };
         let base = match offered {
-            Offered::Nothing => SYSTEM.to_owned(),
-            Offered::Tools => SYSTEM_WITH_TOOLS.to_owned(),
-            Offered::Computer => format!("{SYSTEM_WITH_TOOLS} {SYSTEM_WITH_COMPUTER}"),
+            Offered::Nothing => format!(
+                "You are Silt's {assistant}, answering on {location}. Answer plainly and to the point, in Markdown where it helps."
+            ),
+            Offered::Tools => format!("You are Silt's {assistant}, a coding agent on {location}. {CODING}"),
+            Offered::Computer => {
+                format!("You are Silt's {assistant}, a coding agent on {location}. {CODING} {SYSTEM_WITH_COMPUTER}")
+            }
         };
         match &self.summary {
             Some(summary) => format!("{base}\n\nWhat was said earlier in this conversation, summarized:\n{summary}"),
@@ -294,7 +299,7 @@ impl Conversation {
     /// when `seeing`, and the model's reasoning with its answers when
     /// `reasoning`. A tool's images follow its run of results as a user
     /// message, since the chat API takes only text from a tool.
-    fn wire(&self, messages: &[Message], offered: Offered, seeing: bool, reasoning: bool) -> Vec<Value> {
+    fn wire(&self, model: &str, messages: &[Message], offered: Offered, seeing: bool, reasoning: bool) -> Vec<Value> {
         let total: usize = messages.iter().map(|message| message.images.len()).sum();
         let hidden = if seeing { total.saturating_sub(KEPT_IMAGES) / IMAGE_STEP * IMAGE_STEP } else { total };
         let mut counted = 0;
@@ -302,7 +307,7 @@ impl Conversation {
             counted += 1;
             counted > hidden
         };
-        let mut wire = vec![json!({"role": "system", "content": self.system(offered)})];
+        let mut wire = vec![json!({"role": "system", "content": self.system(offered,model)})];
         // Chat templates want a prompt first, and a cut inside a turn keeps none.
         if messages.first().is_some_and(|first| first.role != Role::User) {
             wire.push(json!({"role": "user", "content": "Carry on with the task summarized above."}));
@@ -332,7 +337,7 @@ impl Conversation {
         let offered = if tools.is_some() { offered } else { Offered::Nothing };
         let mut request = json!({
             "model": model,
-            "messages": self.wire(&self.messages, offered, seeing, true),
+            "messages": self.wire(model,&self.messages, offered, seeing, true),
             "stream": true,
             "stream_options": {"include_usage": true},
         });
@@ -376,7 +381,7 @@ impl Conversation {
     /// reasoning, so the summary has the room.
     pub fn compaction_request(&self, model: &str) -> Option<Value> {
         let dropped = self.kept_from()?;
-        let mut messages = self.wire(&self.messages[..dropped], Offered::Nothing, false, false);
+        let mut messages = self.wire(model, &self.messages[..dropped], Offered::Nothing, false, false);
         messages.push(json!({"role": "user", "content": "Summarize the conversation so far for yourself to carry on from: \
             what was asked, what was found and decided, what was changed, and what's still open. Keep names, paths and \
             numbers exact."}));
@@ -402,6 +407,15 @@ pub fn is_session_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openrouter_discloses_remote_inference_in_the_system_message() {
+        let conversation = Conversation::default();
+        for mode in [Offered::Nothing, Offered::Tools] {
+            assert!(conversation.system(mode, "openrouter/a/b").contains("remote model through OpenRouter"));
+            assert!(conversation.system(mode, "tiny").contains("runs on this machine"));
+        }
+    }
 
     fn said(role: Role, text: &str) -> Entry {
         Entry::Said(Message::said(role, text))

@@ -340,7 +340,15 @@ async fn turn(
     append(&file, &Entry::Said(said)).await.map_err(internal)?;
     let models = listed(gateway.as_ref()).await;
     let (Some(gateway), Some(model)) = (gateway, chosen(&models, conversation.model.as_deref()).cloned()) else {
-        notify(connection, &request.session_id, SessionUpdate::AgentMessageChunk(text(NO_MODEL)))?;
+        notify(
+            connection,
+            &request.session_id,
+            SessionUpdate::AgentMessageChunk(text(if std::env::var_os("SILT_ROUTER_SOCKET").is_some() {
+                "OpenRouter gateway unavailable. Restart this agent."
+            } else {
+                NO_MODEL
+            })),
+        )?;
         return Ok((StopReason::EndTurn, None));
     };
     let leeway = Leeway::of_mode(conversation.mode.as_deref().unwrap_or(FIRST_MODE));

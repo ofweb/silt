@@ -625,16 +625,19 @@ fn offer_local_models(settings: &mut [crate::protocol::AgentSetting], models: &[
 pub(crate) fn agents_here(data_dir: &Path) -> Vec<AgentInfo> {
     let mut agents = registry::installed_here(data_dir);
     agents.push(registry::local_agent(&silt_exe()));
+    if cfg!(unix) {
+        agents.push(registry::router_agent(&silt_exe()));
+    }
     agents
 }
 
 const OPENMA_FULL: &str = "Pi (OpenMA) requires Full access. It runs commands and edits without approval.";
 
 impl Core {
-    /// What `local` offers: its modes, and the models downloaded here. It
-    /// isn't asked, as the daemon knows.
-    fn local_offer(&self) -> Seen {
-        let models = self.models.installed_now();
+    /// Both built-in agents use the same modes. The remote picker loads
+    /// its catalogue on demand, without looking at any local models.
+    fn built_in_offer(&self, remote: bool) -> Seen {
+        let models = if remote { Vec::new() } else { self.models.installed_now() };
         let choices: Vec<crate::protocol::AgentChoiceItem> = models
             .iter()
             .map(|model| crate::protocol::AgentChoiceItem {
@@ -653,17 +656,27 @@ impl Core {
             .collect();
         Seen {
             modes: Some(crate::protocol::AgentModes { current: silt_local::FIRST_MODE.to_owned(), available, plan: None }),
-            settings: choices
-                .first()
-                .map(|first| crate::protocol::AgentSetting {
-                    id: "model".to_owned(),
-                    name: "Model".to_owned(),
-                    category: Some("model".to_owned()),
-                    current: first.id.clone(),
-                    choices: choices.clone(),
-                })
-                .into_iter()
-                .collect(),
+            settings: if remote {
+                vec![crate::protocol::AgentSetting {
+                    id: "model".into(),
+                    name: "OpenRouter".into(),
+                    category: Some("model".into()),
+                    current: String::new(),
+                    choices: Vec::new(),
+                }]
+            } else {
+                choices
+                    .first()
+                    .map(|first| crate::protocol::AgentSetting {
+                        id: "model".to_owned(),
+                        name: "Model".to_owned(),
+                        category: Some("model".to_owned()),
+                        current: first.id.clone(),
+                        choices: choices.clone(),
+                    })
+                    .into_iter()
+                    .collect()
+            },
             takes: None,
             seen_ms: 0,
             presents_plans: false,
@@ -722,7 +735,7 @@ impl Core {
         let to_ask: Vec<&AgentInfo> = installed
             .iter()
             .filter(|agent| {
-                agent.id != registry::LOCAL_AGENT
+                !matches!(agent.id.as_str(), registry::LOCAL_AGENT | registry::ROUTER_AGENT)
                     && asking
                     && seen.get(&agent.id).is_none_or(|seen| now - seen.seen_ms > ASK_AGAIN_MS)
                     && self.asked.get(&agent.id).is_none_or(|asked| now - asked > ASK_AGAIN_MS)
@@ -739,8 +752,11 @@ impl Core {
             agents: installed
                 .into_iter()
                 .map(|agent| {
-                    let offered =
-                        if agent.id == registry::LOCAL_AGENT { Some(self.local_offer()) } else { seen.remove(&agent.id) };
+                    let offered = match agent.id.as_str() {
+                        registry::LOCAL_AGENT => Some(self.built_in_offer(false)),
+                        registry::ROUTER_AGENT => Some(self.built_in_offer(true)),
+                        _ => seen.remove(&agent.id),
+                    };
                     let Seen { modes, mut settings, takes, commands, .. } = offered.unwrap_or_else(|| {
                         silt_acp::built_in(&agent.id).map_or_else(Seen::default, |(modes, settings)| Seen {
                             modes: Some((&modes).into()),
@@ -849,8 +865,10 @@ impl Core {
     /// Finds an ACP agent by exact registry id, CLI alias (e.g. `claude`,
     /// `agy`, `codex`), or display name (ADR 0220).
     pub(crate) fn resolve_acp_agent(&self, wanted: &str) -> Option<registry::AgentInfo> {
-        let all: Vec<registry::AgentInfo> =
-            std::iter::once(registry::local_agent(&silt_exe())).chain(registry::all(&self.data_dir)).collect();
+        let all: Vec<registry::AgentInfo> = [registry::local_agent(&silt_exe()), registry::router_agent(&silt_exe())]
+            .into_iter()
+            .chain(registry::all(&self.data_dir))
+            .collect();
         let trimmed = wanted.trim();
         let lower = trimmed.to_ascii_lowercase();
         all.iter()
@@ -919,6 +937,18 @@ impl Core {
             .is_some_and(|thread| self.research.role(thread).isolated());
         // A Deep Research run's own thread reaches only what its part needs (ADR 0164).
         let reach = if isolated { reach.map(crate::research::isolated_reach) } else { reach };
+        if info.id == registry::ROUTER_AGENT {
+            crate::router_agent::check(&self.data_dir, reach.as_ref())?;
+            if !options.settings.iter().any(|(k, _)| k == "model")
+                && let Some(record) = thread
+                    .and_then(|t| self.find_thread(t).ok())
+                    .and_then(|t| self.agent_runs.get(&t))
+                    .filter(|r| r.agent == info.name)
+            {
+                options.settings = with_kept(options.settings, &record.settings);
+            }
+            crate::router_agent::selected(&options.settings)?;
+        }
         pi_reference(&self.data_dir, &info, reach.as_ref())?;
         if allowed != asked {
             options.preset = allowed;
@@ -1082,6 +1112,7 @@ impl Core {
             token: &token,
             workspace: &workspace,
             local_model: local_model.as_ref(),
+            router_model: options.settings.iter().find(|(k, _)| k == "model").map(|(_, v)| v.as_str()),
             computer,
             isolated,
         };
@@ -1207,7 +1238,19 @@ impl Core {
         if let Some(model) = run.local_model {
             env.extend(crate::models::claude_env(&self.models.gateway().await?, run.token, model));
         }
+        if run.agent == registry::ROUTER_AGENT {
+            if self.effective_policy(run.workspace).local_only {
+                return Err(CoreError::Invalid("OpenRouter is unavailable in a local-only workspace.".into()));
+            }
+            env.retain(|(k, _)| !matches!(k.as_str(), "SILT_LOCAL_MODEL" | "SILT_LOCAL_HOME"));
+            env.push(("SILT_LOCAL_MODEL".into(), run.router_model.unwrap_or_default().into()));
+            env.push((
+                "SILT_LOCAL_HOME".into(),
+                crate::router_agent::profile(&self.data_dir, thread).to_string_lossy().into_owned(),
+            ));
+        }
         if run.agent == registry::LOCAL_AGENT {
+            env.retain(|(name, _)| name != "SILT_ROUTER_SOCKET");
             env.extend(self.local_env(run.token).await?);
             if let Some((_, most)) = run.computer {
                 let policy = self.workspace_policy(run.workspace.id.as_str()).unwrap_or_default();
@@ -3330,6 +3373,7 @@ pub(crate) fn sandboxed(
         },
         pi.as_deref(),
         router,
+        (info.id == registry::ROUTER_AGENT).then(|| crate::router_agent::profile(data_dir, thread)).as_deref(),
     )?;
     let all = prepared.command(&start.program, &start.args);
     start.program = all[0].to_string_lossy().into_owned();
@@ -4002,6 +4046,7 @@ struct RunStart<'a> {
     token: &'a str,
     workspace: &'a silt_workspace::Workspace,
     local_model: Option<&'a silt_llm::Installed>,
+    router_model: Option<&'a str>,
     /// The computer tools' format, when its rules give it them, and the
     /// most it may reach (ADR 0161).
     computer: Option<(silt_workspace::ComputerProfile, silt_workspace::Desktop)>,
@@ -4098,8 +4143,29 @@ pub(crate) fn spawn_agent(
             given.retain(|(name, _)| name != "PI_CODING_AGENT_DIR" && name != "PI_ACP_SESSION_DIR");
             given.push(("PI_CODING_AGENT_DIR".into(), profile.to_string_lossy().into_owned()));
         }
+        #[cfg(unix)]
+        let _gateway = if info.id == registry::ROUTER_AGENT {
+            let result = match sandbox.as_ref() {
+                Some(sandbox) if info == registry::router_agent(&silt_exe()) => {
+                    crate::router_agent::start(&data_dir, sandbox, &mut given).await
+                }
+                _ => Err(CoreError::Invalid("Silt (OpenRouter) requires Silt’s sandbox.".into())),
+            };
+            match result {
+                Ok(guard) => Some(guard),
+                Err(e) => {
+                    let _ = events.send(Event::Acp { thread, run, event: AcpEvent::Started(Err(e.to_string())) });
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let mut log = lifecycle::RunLog::new(&info.id, thread, run_secrets(&given, start.mcp.as_ref()), data_dir.clone());
-        let inherited = registry::agent_environment(&info.id, &data_dir);
+        let mut inherited = registry::agent_environment(&info.id, &data_dir);
+        if info.id == registry::ROUTER_AGENT {
+            inherited.retain(|(k, _)| k != "OPENROUTER_API_KEY");
+        }
         start.env = inherited.iter().chain(&given).cloned().collect();
         // What the person's agents remember stays out of a run's isolated thread.
         if !isolated {

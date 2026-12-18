@@ -100,10 +100,15 @@ impl Core {
             if let Op::Conv(ConvOp::Native { session, line, .. }) = &delta.op
                 && session.agent == silt_agents::acp::AGENT
                 && let Some((agent, native)) = silt_agents::acp::session_of(line)
-                && agent == silt_acp::registry::LOCAL_AGENT
+                && matches!(agent.as_str(), silt_acp::registry::LOCAL_AGENT | silt_acp::registry::ROUTER_AGENT)
                 && silt_local::is_session_id(&native)
             {
-                files.push(local_sessions.join(format!("{native}.jsonl")));
+                let sessions = if agent == silt_acp::registry::ROUTER_AGENT {
+                    crate::router_agent::profile(&self.data_dir, delta.thread).join("sessions")
+                } else {
+                    local_sessions.clone()
+                };
+                files.push(sessions.join(format!("{native}.jsonl")));
             }
         }
         for session in self.store.sessions().await?.into_iter().filter(|session| erasing.contains(&session.thread)) {

@@ -31,7 +31,7 @@ export function AgentMark({
       </svg>
     )
   }
-  if (key === 'local') {
+  if (key === 'local' || key === 'silt-openrouter') {
     return (
       <svg
         viewBox="0 0 24 24"

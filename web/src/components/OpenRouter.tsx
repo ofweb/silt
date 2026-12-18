@@ -4,7 +4,7 @@ import { api, type AgentSetting, type RouterPrice } from '../api'
 import { Popover } from '../ui'
 import { GHOST_CHIP } from './ChipSelect'
 
-type Props = { workspace: string; model: AgentSetting; onPick: (id: string) => void }
+type Props = { native?: boolean; workspace: string; model: AgentSetting; onPick: (id: string) => void }
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
 const money = (n: number | null) => (n === null ? '—' : usd.format(n))
@@ -19,7 +19,7 @@ function prices(p: RouterPrice) {
 export function OpenRouter(props: Props) {
   return (
     <Popover
-      trigger="OpenRouter"
+      trigger={props.native ? props.model.current.replace(/^openrouter\//, '') || 'Choose OpenRouter model' : 'OpenRouter'}
       label="OpenRouter"
       triggerClassName={GHOST_CHIP}
       panelClassName="w-[28rem] max-w-[calc(100vw-1rem)] p-3"
@@ -37,10 +37,10 @@ export function OpenRouter(props: Props) {
   )
 }
 
-function Catalogue({ workspace, model, onPick }: Props) {
+function Catalogue({ workspace, model, onPick, native }: Props) {
   const [search, setSearch] = useState('')
   const [selected, select] = useState('')
-  const [available, filter] = useState(false)
+  const [available, filter] = useState(!!native)
   const models = useQuery({
     queryKey: ['openrouter', workspace, 'models'],
     queryFn: () => api.routerModels(workspace),
@@ -62,10 +62,10 @@ function Catalogue({ workspace, model, onPick }: Props) {
     retry: false,
   })
   const choices = new Set(model.choices.map((c) => c.id))
-  const offered = (id: string) => choices.has('openrouter/' + id)
+  const offered = (m: { id: string; tools: boolean }) => (native ? m.tools : choices.has('openrouter/' + m.id))
   const match = search.trim().toLowerCase()
   const rows = (models.data ?? []).filter(
-    (m) => (!available || offered(m.id)) && (m.name + ' ' + m.id).toLowerCase().includes(match),
+    (m) => (!available || offered(m)) && (m.name + ' ' + m.id).toLowerCase().includes(match),
   )
   const detail = models.data?.find((m) => m.id === selected)
   const a = account.data
@@ -146,16 +146,20 @@ function Catalogue({ workspace, model, onPick }: Props) {
                   'No providers listed'
                 )}
               </div>
-              {offered(detail.id) ? (
+              {offered(detail) ? (
                 <button
                   type="button"
                   className="rounded-sm bg-accent-tint p-2 text-accent-fg"
                   onClick={() => onPick('openrouter/' + detail.id)}
                 >
-                  Use model · Agent controls routing
+                  {native ? 'Use model · OpenRouter routes requests' : 'Use model · Agent controls routing'}
                 </button>
               ) : (
-                <p>This agent does not list this OpenRouter model. Check its connection or choose another agent.</p>
+                <p>
+                  {native
+                    ? 'Silt requires a model that lists tool support.'
+                    : 'This agent does not list this OpenRouter model. Check its connection or choose another agent.'}
+                </p>
               )}
             </>
           ) : (
@@ -176,7 +180,7 @@ function Catalogue({ workspace, model, onPick }: Props) {
           />
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={available} onChange={(e) => filter(e.target.checked)} />
-            Only models offered by this agent
+            {native ? 'Only models with tool support' : 'Only models offered by this agent'}
           </label>
           <div className="flex justify-between text-fg-3">
             <span>{rows.length} models</span>

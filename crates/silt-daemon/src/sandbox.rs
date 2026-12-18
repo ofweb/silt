@@ -226,13 +226,14 @@ impl Run<'_> {
 
 /// Writes the run's plan and works out how to start it sandboxed.
 pub fn prepare(run: &Run<'_>) -> Result<Sandboxed, CoreError> {
-    prepare_acp(run, None, None)
+    prepare_acp(run, None, None, None)
 }
 
 pub(crate) fn prepare_acp(
     run: &Run<'_>,
     pi_profile: Option<&Path>,
     router: Option<&secrecy::SecretString>,
+    router_profile: Option<&Path>,
 ) -> Result<Sandboxed, CoreError> {
     let lookup = |name: &str| {
         run.given.iter().rev().chain(run.env.iter().rev()).find(|(key, _)| key == name).map(|(_, value)| value.clone())
@@ -275,7 +276,7 @@ pub(crate) fn prepare_acp(
         extra: run.reach.paths.iter().map(|(path, writable)| extra_dir(path, *writable, home.as_deref())).collect(),
         handed: Vec::new(),
     };
-    if let Some(profile) = pi_profile {
+    if let Some(profile) = pi_profile.or(router_profile) {
         paths.agent_homes.push(profile.to_owned());
     }
     paths.extra.extend(member_dirs(run.checkout, home.as_deref()));
@@ -345,6 +346,17 @@ pub(crate) fn prepare_acp(
         paths.own_project = state.own;
     }
     let mut plan = silt_workspace::plan(&paths, run.reach);
+    // The daemon replaces this variable before starting the built-in remote
+    // agent. Seatbelt needs the socket explicitly, even inside scratch.
+    #[cfg(unix)]
+    if router_profile.is_some()
+        && let Some(socket) = lookup("SILT_ROUTER_SOCKET").map(PathBuf::from)
+    {
+        if !socket.starts_with(run.scratch) {
+            plan.mounts.push(Mount { kind: MountKind::ReadWrite, path: socket.clone(), source: None });
+        }
+        plan.sockets.push(socket);
+    }
     if pi_profile.is_some() {
         // The data directory is hidden after general read-only paths. Expose
         // just the adapter and its SDK again, never the rest of Silt's data.

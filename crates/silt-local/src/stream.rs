@@ -35,6 +35,7 @@ pub struct Piece {
     /// Pieces of the tool calls being written, by their place in the list.
     pub calls: Vec<CallPiece>,
     pub done: bool,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub fn piece(payload: &str) -> Piece {
             reasoning: chunk["usage"]["completion_tokens_details"]["reasoning_tokens"].as_u64().unwrap_or(0),
         }),
         done: false,
+        failed: !chunk["error"].is_null() || chunk["choices"][0]["finish_reason"] == "error",
     }
 }
 
@@ -110,6 +112,8 @@ mod tests {
         let usage = piece(r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}"#);
         assert_eq!(usage.usage, Some(Usage { prompt: 10, completion: 3, cached: 0, reasoning: 0 }));
         assert!(piece("[DONE]").done);
+        assert!(piece(r#"{"error":{"message":"unavailable"}}"#).failed);
+        assert!(piece(r#"{"choices":[{"finish_reason":"error"}]}"#).failed);
         assert_eq!(piece("garbage"), Piece::default());
         assert_eq!(piece(r#"{"choices":[{"delta":{"content":""}}]}"#).text, None);
     }

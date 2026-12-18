@@ -146,6 +146,27 @@ the agent advertises. **Use model** applies that exact choice through the
 agent's model picker. If the agent has no matching choice, you can still
 browse prices. Try OpenCode with an OpenRouter key.
 
+### Silt (OpenRouter)
+
+This experimental agent uses Silt’s own file and command tools. It sends
+prompts, conversation history and tool results to OpenRouter and its model
+provider. **Silt (local model)** remains a separate choice. Local only
+workspaces block the remote agent.
+
+1. Connect an inference key as described below.
+2. On Linux or macOS, enable Silt’s sandbox with **Gateway** or **Full**
+   network access. If the workspace limits hosts, include `openrouter.ai`.
+3. In a new thread or chat, choose **Silt (OpenRouter)** and
+   **Choose OpenRouter model**. Pick a model with tool support.
+4. Choose a permission preset. **Ask before commands** lets Silt edit
+   project files and asks you before running a shell command.
+
+Silt checks the model at startup. Stop the agent to choose another model.
+Silt keeps each thread’s sessions separately. The agent gets a temporary
+token for the selected model. The inference key stays in the daemon.
+This experiment supports text and the built-in tools. Images, computer use
+and external MCP tools are unavailable.
+
 ### Connect 1Password
 
 Install the 1Password CLI on the machine running Silt and enable CLI
@@ -160,7 +181,7 @@ same account. Silt uses the billing key only for the balance.
 Choose **Check 1Password** to check that the CLI can read the fields.
 Choose **Save references**, then open **OpenRouter** in the composer to
 check usage and credits. Key spend includes other clients using the same
-key. Opening the account view or starting Pi may prompt you to unlock
+key. Opening the account view or starting either agent may prompt you to unlock
 1Password. Model discovery alone leaves the vault closed.
 
 Silt saves references in `openrouter.json` in its data folder. Remove any
@@ -168,7 +189,7 @@ old `openrouter-billing-key` file once you have moved the key to your vault.
 Silt ignores that file. **Disconnect** removes both references. Stop
 existing runs to end their access.
 
-The inference reference applies to Pi and the account view. With the
+The inference reference applies to Silt (OpenRouter), Pi and the account view. With the
 reference blank, Silt checks `OPENROUTER_API_KEY` in the workspace, then
 in the daemon environment. OpenCode still uses its own sign-in or the
 environment. Restart the daemon after changing its environment.

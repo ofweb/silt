@@ -104,6 +104,7 @@ mod review;
 mod room_mux;
 mod rooms;
 mod route;
+mod router_agent;
 mod sample;
 pub mod sandbox;
 mod sandbox_sign_ins;

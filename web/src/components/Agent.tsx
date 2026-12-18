@@ -40,7 +40,16 @@ import { isModel } from '../agentSettings'
 import { useSandboxChoice } from '../sandbox'
 import { addComputerItem, useComputerChoice } from '../computerView'
 import { ComputerChip } from './ComputerChip'
-import { OPENMA, agentPresetRefused, OPENMA_NOTICE, agentRefused, modeRefused, presetRefused, workspaceOf } from '../rules'
+import {
+  ROUTER_AGENT,
+  OPENMA,
+  agentPresetRefused,
+  OPENMA_NOTICE,
+  agentRefused,
+  modeRefused,
+  presetRefused,
+  workspaceOf,
+} from '../rules'
 import { ATTACH, useAttachments } from '../attachments'
 import { AttachedFiles } from './Attachments'
 import { ChipSelect } from './ChipSelect'
@@ -848,6 +857,8 @@ export function AgentDock({
   // Idle, the box starts an agent here with the draft as its first prompt, as New thread does.
   const start = () => {
     if (!startable) return
+    if (agent === ROUTER_AGENT && !seenSettings.some((s) => s.id === 'model' && startValue(s)?.startsWith('openrouter/')))
+      return setError('Choose an OpenRouter model first.')
     if (agent === OPENMA && preset !== 'full_access') return setError(OPENMA_NOTICE)
     const settings = seenSettings.map((setting): [string, string] => [setting.id, startValue(setting)])
     optimistic((text, files) => {
@@ -1160,6 +1171,7 @@ export function AgentDock({
       ) : (
         startable && (
           <AgentSettings
+            nativeRouter={agent === ROUTER_AGENT}
             routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
             settings={seenSettings}
             value={startValue}

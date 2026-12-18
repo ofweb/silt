@@ -12,11 +12,13 @@ import { GHOST_CHIP } from './ChipSelect'
  * permissions menu moves the agent between them (ADR 0118).
  */
 export function AgentSettings({
+  nativeRouter,
   routerWorkspace,
   settings,
   value = (setting) => setting.current,
   onSetting,
 }: {
+  nativeRouter?: boolean
   routerWorkspace?: string
   settings: AgentSetting[]
   /** What a setting shows as chosen, where the composer keeps its own choice. */
@@ -31,6 +33,18 @@ export function AgentSettings({
   const level = effort && effortLevel(effort.choices, value(effort))
   const bars = level && level.at !== null && <EffortBars at={level.at} of={level.of} />
   const named = [modelName, effortName && `${effortName} effort`].filter(Boolean).join(' · ')
+  if (nativeRouter && model) {
+    if (!routerWorkspace || hosted() || onLan()) return <span>Choose a model on the daemon machine</span>
+    return (
+      <OpenRouter
+        native
+        key={routerWorkspace}
+        workspace={routerWorkspace}
+        model={{ ...model, current: value(model) }}
+        onPick={(choice) => onSetting(model.id, choice)}
+      />
+    )
+  }
   if (!model && !effort) return null
   return (
     <>

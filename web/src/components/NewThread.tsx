@@ -21,6 +21,7 @@ import {
   capOf,
   modeRefused,
   agentPresetRefused,
+  ROUTER_AGENT,
   OPENMA,
   OPENMA_NOTICE,
   rulesLine,
@@ -1090,6 +1091,8 @@ export function NewThread() {
   const own = ownModes(seen?.modes)
   const inOwn = own.find((mode) => mode.id === chosenMode)?.id
   const refusedOwn = (mode: string) => modeRefused(workspace, agent, mode, sandboxed)
+  const needsRouterModel =
+    agent === ROUTER_AGENT && !settings.some((s) => s.id === 'model' && settingValue(s)?.startsWith('openrouter/'))
   const { attached, add, remove, clear, busy, failure } = useAttachments()
   // A start asked for while files upload, which goes once they're there (ADR 0121).
   const startOnceUploaded = useRef<boolean | null>(null)
@@ -1124,7 +1127,7 @@ export function NewThread() {
   }
 
   const start = (background: boolean) => {
-    if (needsFull) return
+    if (needsFull || needsRouterModel) return
     setError(undefined)
     if (failure) {
       setError(failure)
@@ -1248,7 +1251,12 @@ export function NewThread() {
     start(background)
   })
 
-  const ready = !needsFull && !starting && Boolean(project) && (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
+  const ready =
+    !needsRouterModel &&
+    !needsFull &&
+    !starting &&
+    Boolean(project) &&
+    (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
   const send = useHeldSend(choices.isPending, ready, () => start(false))
 
   if (choices.isSuccess && clones.length === 0) {
@@ -1387,6 +1395,7 @@ export function NewThread() {
                     }
                   />
                   <AgentSettings
+                    nativeRouter={agent === ROUTER_AGENT}
                     routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
                     settings={settings}
                     value={settingValue}
@@ -1497,6 +1506,13 @@ export function NewThread() {
           {chosenWhere === 'local' && busyHere && (
             <p className="mt-1 px-0.5 text-xs text-warn-fg">
               An agent is already working in this project. A second Local one shares its files; pick Worktree to keep them apart.
+            </p>
+          )}
+          {agent === ROUTER_AGENT && (
+            <p className="px-1 text-xs text-fg-2">
+              {(sandboxed ?? workspace?.effective.silt_sandbox)
+                ? 'Experimental · Prompts and tool results go to OpenRouter. Stop the agent to change models.'
+                : 'Enable Silt’s sandbox to use OpenRouter with Silt.'}
             </p>
           )}
           {pi && (

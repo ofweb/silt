@@ -114,7 +114,13 @@ impl Gateway {
         let url = std::env::var("SILT_MODEL_URL").ok().filter(|url| !url.is_empty())?;
         let token = std::env::var("SILT_MODEL_TOKEN").unwrap_or_default();
         // The gateway is on loopback; a proxy the environment names must never see the conversation.
-        let client = reqwest::Client::builder().no_proxy().build().ok()?;
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none());
+        #[cfg(unix)]
+        let client = match std::env::var_os("SILT_ROUTER_SOCKET") {
+            Some(path) => client.unix_socket(std::path::PathBuf::from(path)),
+            None => client,
+        };
+        let client = client.build().ok()?;
         Some(Self { url: url.trim_end_matches('/').to_owned(), token, client })
     }
 
@@ -163,7 +169,10 @@ impl Gateway {
     /// Streams a turn, handing each piece on, until it ends or `cancel`
     /// says to stop.
     pub async fn stream(&self, body: &Value, cancel: watch::Receiver<bool>, mut on: impl FnMut(&Piece)) -> Result<Ended, Failed> {
-        let mut response = self.post(body).await?;
+        let mut response = tokio::select! {
+            reply=self.post(body)=>reply?,
+            ()=cancelled(cancel.clone())=>return Ok(Ended::Cancelled{text:String::new(), reasoning:String::new()}),
+        };
         let mut events = Events::default();
         let mut text = String::new();
         let mut reasoning = String::new();
@@ -175,10 +184,16 @@ impl Gateway {
                 () = cancelled(cancel.clone()) => return Ok(Ended::Cancelled { text, reasoning }),
             };
             let Some(chunk) = chunk else {
+                if std::env::var_os("SILT_ROUTER_SOCKET").is_some() {
+                    return Err(Failed::other("OpenRouter stopped streaming before the reply finished."));
+                }
                 break;
             };
             for payload in events.feed(&chunk) {
                 let piece = piece(&payload);
+                if piece.failed {
+                    return Err(Failed::other("The model provider interrupted the response."));
+                }
                 if piece.done {
                     return Ok(Ended::Done { text, reasoning, calls: finished(calls), usage });
                 }
