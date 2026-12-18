@@ -26,13 +26,18 @@ change agents, wherever the new agent supports them.
 
   | Figure | What it covers |
   | --- | --- |
-  | Account balance | Credits purchased less credits used across the account |
+  | Account balance | Purchased credits, usage and remaining balance, with active grants shown separately |
   | Key usage | Today's, this week's and this month's spend across all clients using the key, plus any limit, remaining allowance and reset period |
   | Silt spend | Charges Silt can attribute to runs on this machine for the selected period |
 
-- Allow a manual refresh. If balance access needs extra permission, explain
-  how to enable it and link to OpenRouter's credits page. Keep inference and
-  key usage available. Never substitute the key allowance for the balance.
+- Try the inference key first for [account credits](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits).
+  If permission is denied, offer an optional personal or organization
+  [Custom management key](https://openrouter.ai/docs/guides/overview/auth/fine-grained-management-keys)
+  with only **Billing → Read Only**. Never request write access.
+- Use the management key only to read credits. Keep it outside every agent
+  and sandbox. Let users remove it independently. If it expires or is
+  removed, clear its balance and keep inference and key usage available.
+- Allow manual refresh. Never substitute the key allowance for the balance.
 - Show stale values with their age after a failed refresh. Clear account
   figures on disconnect or account change. Keep past thread costs.
 - Distinguish exhausted credits, a key limit and a temporary rate limit.
@@ -54,8 +59,14 @@ change agents, wherever the new agent supports them.
   routing can change providers and prices between requests. If a pinned
   provider becomes unavailable, stop and let me choose another.
 
-### Run and compare agents
+### Choose and compare harnesses
 
+- Let me pick a model first or a harness first. For a model that works with
+  both OpenCode and Qudiks, offer both in the same thread's agent picker.
+  Choosing a model never chooses a harness on my behalf.
+- When the catalogue changes, check the current combination again before
+  sending. If a model disappears, keep the harness, draft and thread history
+  intact while I choose a replacement. Preserve the original model on past turns.
 - Show agent, model, routing and supported reasoning settings before sending.
   Keep choices per thread. Reopening a thread restores them without changing
   the agent's settings outside Silt.
@@ -94,9 +105,9 @@ benchmarking, purchasing credits and changing account spending limits.
 - Can OpenCode and Qudiks each complete a multi-step edit and test run through
   Silt with the same pinned route? Verify tool calls, reasoning continuity,
   cancellation, resume and cost reporting before advertising support.
-- Should Silt offer a separate optional connection for account balance access
-  if the inference key lacks permission? How can users verify both connections
-  refer to the same account?
+- Can Silt verify that both keys belong to the same account using only
+  billing access? If verification is unavailable, label the balance source
+  separately and make the uncertainty clear.
 - Which agents expose enough information to verify routing and reconcile
   charges? Hide controls an agent cannot enforce and identify gaps in usage.
 
