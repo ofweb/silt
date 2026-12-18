@@ -34,6 +34,9 @@ change agents, wherever the new agent supports them.
   If permission is denied, offer an optional personal or organization
   [Custom management key](https://openrouter.ai/docs/guides/overview/auth/fine-grained-management-keys)
   with only **Billing → Read Only**. Never request write access.
+- When adding or replacing either key, remind the user to choose keys from the same
+  OpenRouter account. Silt leaves that check to the user. Label the balance
+  with its source key type and show usage for the inference key separately.
 - Use the management key only to read credits. Keep it outside every agent
   and sandbox. Let users remove it independently. If it expires or is
   removed, clear its balance and keep inference and key usage available.
@@ -105,9 +108,6 @@ benchmarking, purchasing credits and changing account spending limits.
 - Can OpenCode and Qudiks each complete a multi-step edit and test run through
   Silt with the same pinned route? Verify tool calls, reasoning continuity,
   cancellation, resume and cost reporting before advertising support.
-- Can Silt verify that both keys belong to the same account using only
-  billing access? If verification is unavailable, label the balance source
-  separately and make the uncertainty clear.
 - Which agents expose enough information to verify routing and reconcile
   charges? Hide controls an agent cannot enforce and identify gaps in usage.
 
