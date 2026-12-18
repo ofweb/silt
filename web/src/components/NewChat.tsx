@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { checkedBySilt, nextPermission, ownModes, presetForOwnMode, startSettings, startingValue } from '../agentState'
 import { type AgentSetting, api, type Preset, type SandboxChoice } from '../api'
-import { agentRefused, capOf, modeRefused, presetRefused, within } from '../rules'
+import { agentRefused, capOf, modeRefused, agentPresetRefused, OPENMA, OPENMA_NOTICE, within } from '../rules'
 import { useWorkspace } from '../workspace'
 import { ATTACH, useAttachments } from '../attachments'
 import { NEW_CHAT_DRAFT, useDraft } from '../drafts'
@@ -71,7 +71,9 @@ export function NewChat() {
   const capped: Preset = within(wanted, cap) ? wanted : cap!
   const modes = seen?.modes?.available
   // The preset is the one control for every agent; the agent starts in the mode that does what it says (ADR 0114).
-  const refusedPreset = (id: Preset) => presetRefused(workspace, id, sandboxed)
+  const refusedPreset = (id: Preset) => agentPresetRefused(agent, workspace, id, sandboxed)
+  const pi = agent === OPENMA
+  const needsFull = pi && (chosenPreset !== 'full_access' || capped !== 'full_access')
   const preset: Preset = refusedPreset(capped) && capped === 'auto' ? 'ask_before_commands' : capped
   const own = ownModes(seen?.modes)
   const inOwn = own.find((mode) => mode.id === chosenMode)?.id
@@ -90,6 +92,7 @@ export function NewChat() {
   const synced = (status.data?.servers?.length ?? 0) > 0
 
   const start = (background: boolean) => {
+    if (needsFull) return
     setError(undefined)
     if (failure) {
       setError(failure)
@@ -180,7 +183,7 @@ export function NewChat() {
     start(background)
   })
 
-  const ready = !starting && Boolean(agent)
+  const ready = !needsFull && !starting && Boolean(agent)
   const send = useHeldSend(choices.isPending, ready, () => start(false))
   return (
     <Page title="New chat" flush label="new chat">
@@ -241,7 +244,7 @@ export function NewChat() {
                     onChange={(chosen) => {
                       setAgent(chosen)
                       setChosenSettings({})
-                      if (chosenMode !== undefined) {
+                      if (chosenMode !== undefined || agent === OPENMA || chosen === OPENMA) {
                         setChosenMode(undefined)
                         setChosenPreset(undefined)
                       }
@@ -255,7 +258,8 @@ export function NewChat() {
                 )}
                 <PermissionChip
                   checked={checkedBySilt(modes)}
-                  value={preset}
+                  fullOnly={pi}
+                  value={needsFull ? 'ask_for_everything' : preset}
                   onChange={setPreset}
                   refused={refusedPreset}
                   own={
@@ -292,6 +296,12 @@ export function NewChat() {
             <p className="mt-1 px-0.5 text-xs text-warn-fg">
               No agent CLI is on the daemon's <code className="font-mono">PATH</code>. Install one, such as Claude Code, then run{' '}
               <code className="font-mono">silt daemon stop</code> so the next start finds it.
+            </p>
+          )}
+          {pi && (
+            <p className="mt-2 text-xs text-fg-2">
+              {refusedPreset('full_access') ??
+                (needsFull ? OPENMA_NOTICE : 'Full access lets Pi run commands and edit files without asking.')}
             </p>
           )}
           {error && <p className="mt-2 text-sm whitespace-pre-wrap text-danger">{error}</p>}

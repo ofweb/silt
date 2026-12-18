@@ -160,3 +160,30 @@ credits. Remove it to disconnect billing access, then select **Refresh**.
 Settings › Network controls catalogue access through **Model prices** and
 account access through **Plan usage**. The browser is unavailable in Local
 only workspaces and on paired phones.
+
+### Pi with OpenMA
+
+Pi (OpenMA) runs commands and edits files without asking. It requires
+**Full access**. Choose it only for work you trust. Silt's sandbox and
+workspace limits still apply. If the workspace forbids Full access, choose
+another agent.
+
+Install the adapter and Pi SDK together with Node.js 22.19 or newer.
+On Linux or macOS, run these commands on the machine that runs the agent.
+
+```sh
+data="${SILT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/silt}"
+mkdir -p "$data/agents/openma-pi"
+npm install --prefix "$data/agents/openma-pi" --ignore-scripts --save-exact \
+  @openma/pi-acp@0.1.9 @earendil-works/pi-coding-agent@1.5.2
+```
+
+Start Silt with `OPENROUTER_API_KEY` set and Node on its path. Choose
+**Pi (OpenMA)** in a new thread or chat. Pick **Choose permissions**,
+then **Full access**, and select a model under **OpenRouter**. The
+registry's **pi ACP** is a separate adapter.
+
+Silt keeps Pi's settings and sessions under `pi` in its data directory.
+Each thread gets its own profile. Changing the model leaves other threads
+and your personal Pi settings alone. Switching the sandbox on or off
+switches profiles too.

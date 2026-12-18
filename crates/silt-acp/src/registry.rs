@@ -379,7 +379,7 @@ pub fn agent_environment(agent_id: &str, data_dir: &Path) -> Vec<(String, String
                 || (cfg!(windows) && named(&WINDOWS, name))
                 || name.starts_with("LC_")
                 || named(&SHARED, name)
-                || (agent_id == "opencode" && name == "OPENROUTER_API_KEY")
+                || (matches!(agent_id, "opencode" | OPENMA) && name == "OPENROUTER_API_KEY")
                 || name.starts_with("XDG_")
                 || vendor.iter().any(|prefix| name.starts_with(prefix))
                 || listed.contains(name)
@@ -483,10 +483,38 @@ pub fn local_agent(silt: &Path) -> AgentInfo {
     }
 }
 
+/// The optional in-process Pi SDK adapter, separate from the registry's pi-acp.
+pub const OPENMA: &str = "openma-pi";
+
+fn openma(data: &Path) -> Option<AgentInfo> {
+    let modules = data.join("agents/openma-pi/node_modules");
+    let adapter = modules.join("@openma/pi-acp/dist/bin.js");
+    let sdk = modules.join("@earendil-works/pi-coding-agent");
+    if !adapter.is_file() || !sdk.join("package.json").is_file() {
+        return None;
+    }
+    let env = vec![("PI_CODING_AGENT_DIR".into(), data.join("pi/probe").to_string_lossy().into_owned())];
+    Some(AgentInfo {
+        id: OPENMA.into(),
+        name: "Pi (OpenMA)".into(),
+        description: "Pi through OpenMA. Full access only. Edits and commands run without approval.".into(),
+        distribution: Distribution::Command {
+            program: "node".into(),
+            args: vec![adapter.to_string_lossy().into_owned(), "--pi-package-dir".into(), sdk.to_string_lossy().into_owned()],
+            env,
+        },
+        clis: Vec::new(),
+        unverified: false,
+    })
+}
+
 /// Every agent to offer: custom ones first, then the registry's.
 pub fn all(data_dir: &Path) -> Vec<AgentInfo> {
     let mut agents = custom(data_dir);
-    agents.extend(cached(data_dir));
+    if !agents.iter().any(|a| a.id == OPENMA) {
+        agents.extend(openma(data_dir));
+    }
+    agents.extend(cached(data_dir).into_iter().filter(|a| a.id != OPENMA));
     agents
 }
 
@@ -713,6 +741,22 @@ mod tests {
         }
         let unverified = command(&agent("ok", "agent", None), dir.path()).await;
         assert!(matches!(unverified, Err(RegistryError::Unverified(_))), "{unverified:?}");
+    }
+
+    #[test]
+    fn openma_needs_both_packages_and_keeps_the_probe_out_of_personal_pi() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("agents/openma-pi/node_modules");
+        for file in ["@openma/pi-acp/dist/bin.js", "@earendil-works/pi-coding-agent/package.json"] {
+            assert!(openma(dir.path()).is_none());
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let agent = openma(dir.path()).unwrap();
+        let Distribution::Command { args, env, .. } = agent.distribution else { panic!() };
+        assert_eq!(args[1], "--pi-package-dir");
+        assert_eq!(env[0].1, dir.path().join("pi/probe").to_string_lossy());
     }
 
     #[test]

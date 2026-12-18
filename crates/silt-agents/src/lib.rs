@@ -754,7 +754,7 @@ const GEMINI: [ModelApi; 2] = [
         scheme: "",
     },
 ];
-const OPENROUTER: ModelApi =
+pub const OPENROUTER: ModelApi =
     ModelApi { variable: "OPENROUTER_API_KEY", host: "openrouter.ai", path: "/", header: "authorization", scheme: "Bearer" };
 
 pub(crate) const CLAUDE_APIS: [ModelApi; 3] = ANTHROPIC;

@@ -18,6 +18,7 @@ export function PermissionChip({
   value,
   onChange,
   refused,
+  fullOnly = false,
   presets = PRESETS,
   ghost = true,
   label = 'permissions',
@@ -29,6 +30,7 @@ export function PermissionChip({
   onChange: (preset: Preset) => void
   /** Why a preset can't be picked here: the workspace's rules, or an agent without the mode for it. */
   refused?: (preset: Preset) => string | undefined
+  fullOnly?: boolean
   presets?: typeof PRESETS
   ghost?: boolean
   label?: string
@@ -47,6 +49,28 @@ export function PermissionChip({
     refused?: (mode: string) => string | undefined
   }
 }) {
+  if (fullOnly) {
+    const selected = value === 'full_access'
+    return (
+      <ChipMenu
+        label={label}
+        value={selected ? value : ''}
+        ghost={ghost}
+        heading="Pi (OpenMA) permissions"
+        trigger={selected ? 'Full access' : 'Choose permissions'}
+        title="Pi runs commands and edits files without approval"
+        options={[
+          {
+            id: 'full_access',
+            name: 'Full access',
+            description: 'Pi runs commands and edits files without approval.',
+            refused: refused?.('full_access'),
+          },
+        ]}
+        onChange={() => onChange('full_access')}
+      />
+    )
+  }
   const chosen = PRESETS.find((preset) => preset.id === value)
   const inMode = own?.modes.find((mode) => mode.id === own.mode)
   const group = own && {

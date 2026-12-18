@@ -628,6 +628,8 @@ pub(crate) fn agents_here(data_dir: &Path) -> Vec<AgentInfo> {
     agents
 }
 
+const OPENMA_FULL: &str = "Pi (OpenMA) requires Full access. It runs commands and edits without approval.";
+
 impl Core {
     /// What `local` offers: its modes, and the models downloaded here. It
     /// isn't asked, as the daemon knows.
@@ -860,6 +862,9 @@ impl Core {
         mut options: StartOptions,
     ) -> Result<StartPlan, CoreError> {
         let info = self.resolve_acp_agent(agent).ok_or_else(|| CoreError::Invalid(format!("no agent called {agent}")))?;
+        if info.id == registry::OPENMA && (options.preset != Some(Preset::FullAccess) || options.mode.is_some() || options.plan) {
+            return Err(CoreError::Invalid(OPENMA_FULL.into()));
+        }
         if options.prompt.as_ref().is_some_and(|prompt| prompt.trim().is_empty()) {
             return Err(CoreError::Invalid("the first prompt is empty".into()));
         }
@@ -1297,6 +1302,11 @@ impl Core {
         let thread = self.find_thread(selector)?;
         if text.trim().is_empty() {
             return Err(CoreError::Invalid("there is nothing to send".into()));
+        }
+        if self.acp.get(&thread).is_some_and(|run| run.info.id == registry::OPENMA)
+            && (plan || self.capped_preset(thread, self.preset(thread)) != Preset::FullAccess)
+        {
+            return Err(CoreError::Invalid(OPENMA_FULL.into()));
         }
         // Under the Plan preset every new prompt plans first; a prompt to an
         // agent awaiting input answers its plan instead.
@@ -1845,6 +1855,9 @@ impl Core {
         self.check_thread_change(thread, |rules| rules.check_preset(preset))?;
         // With no agent running, a mode kept from before goes: the preset says which it starts in.
         let live = self.acp.get(&thread).is_some_and(|run| run.state.running());
+        if live && preset != Preset::FullAccess && self.acp[&thread].info.id == registry::OPENMA {
+            return Err(CoreError::Invalid(OPENMA_FULL.into()));
+        }
         self.keep_choice(thread, |record| {
             record.preset = preset.as_str().to_owned();
             if !live {
@@ -3239,6 +3252,10 @@ impl Drop for Aborting {
     }
 }
 
+fn pi_profile(data: &Path, thread: ThreadId, sandboxed: bool) -> PathBuf {
+    data.join("pi").join(if sandboxed { "sandbox" } else { "threads" }).join(thread.to_string())
+}
+
 pub(crate) fn sandboxed(
     start: &mut Start,
     given: Vec<(String, String)>,
@@ -3261,22 +3278,26 @@ pub(crate) fn sandboxed(
         std::fs::create_dir_all(&everywhere)?;
         read_only.push(everywhere);
     }
-    let prepared = crate::sandbox::prepare(&crate::sandbox::Run {
-        data_dir,
-        thread: &sandbox.thread,
-        agent,
-        checkout: &start.cwd,
-        workspace: &sandbox.workspace,
-        scratch: &sandbox.scratch,
-        reach: &sandbox.reach,
-        token: &sandbox.token,
-        env: std::mem::take(&mut start.env),
-        given,
-        read_only,
-        // The gateway adds none of the workspace's credentials for a run's isolated thread.
-        gateway_credentials: sandbox.isolated.then(Vec::new),
-        relayed: sandbox.relayed.clone(),
-    })?;
+    let pi = (info.id == registry::OPENMA).then(|| pi_profile(data_dir, thread, true));
+    let prepared = crate::sandbox::prepare_acp(
+        &crate::sandbox::Run {
+            data_dir,
+            thread: &sandbox.thread,
+            agent,
+            checkout: &start.cwd,
+            workspace: &sandbox.workspace,
+            scratch: &sandbox.scratch,
+            reach: &sandbox.reach,
+            token: &sandbox.token,
+            env: std::mem::take(&mut start.env),
+            given,
+            read_only,
+            // The gateway adds none of the workspace's credentials for a run's isolated thread.
+            gateway_credentials: sandbox.isolated.then(Vec::new),
+            relayed: sandbox.relayed.clone(),
+        },
+        pi.as_deref(),
+    )?;
     let all = prepared.command(&start.program, &start.args);
     start.program = all[0].to_string_lossy().into_owned();
     start.args = all[1..].iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
@@ -4031,7 +4052,14 @@ pub(crate) fn spawn_agent(
         let workspace_env = std::mem::take(&mut start.env);
         // The registry's and the workspace's variables are meant for the agent;
         // the rest come from the daemon's own environment.
-        let given: Vec<(String, String)> = env.into_iter().chain(workspace_env).collect();
+        let mut given: Vec<(String, String)> = env.into_iter().chain(workspace_env).collect();
+        if info.id == registry::OPENMA {
+            // OpenMA saves model changes as defaults. Never share those settings
+            // with the probe, another thread or a differently confined run.
+            let profile = pi_profile(&data_dir, thread, sandbox.is_some());
+            given.retain(|(name, _)| name != "PI_CODING_AGENT_DIR" && name != "PI_ACP_SESSION_DIR");
+            given.push(("PI_CODING_AGENT_DIR".into(), profile.to_string_lossy().into_owned()));
+        }
         let mut log = lifecycle::RunLog::new(&info.id, thread, run_secrets(&given, start.mcp.as_ref()), data_dir.clone());
         let inherited = registry::agent_environment(&info.id, &data_dir);
         start.env = inherited.iter().chain(&given).cloned().collect();
@@ -4505,6 +4533,36 @@ mod tests {
         let core = Core::load(store, ActorId(1), data.path(), events).await.expect("loads");
         assert_eq!(core.agent_state(thread), Some(AgentState::Stopped));
         assert_eq!(core.store.agent_runs().await.expect("reads")[&thread].state, "stopped");
+    }
+
+    #[tokio::test]
+    async fn openma_requires_full_access_even_for_chats_and_plan_requests() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("agents.json"), r#"[{"id":"openma-pi","command":"unused"}]"#).unwrap();
+        let store = Store::open(data.path()).await.unwrap();
+        let (events, _inbox) = mpsc::unbounded_channel();
+        let mut core = Core::load(store, ActorId(1), data.path(), events).await.unwrap();
+        for preset in [
+            None,
+            Some(Preset::Plan),
+            Some(Preset::Auto),
+            Some(Preset::AskBeforeCommands),
+            Some(Preset::AskForEverything),
+            Some(Preset::FullAccess),
+        ] {
+            let options = StartOptions { chat: true, preset, plan: preset == Some(Preset::FullAccess), ..Default::default() };
+            let err = core.acp_start_plan(None, None, registry::OPENMA, options).err().unwrap();
+            assert!(err.to_string().contains("requires Full access"));
+        }
+        let full = StartOptions { chat: true, preset: Some(Preset::FullAccess), ..Default::default() };
+        assert!(core.acp_start_plan(None, None, registry::OPENMA, full).is_ok());
+        let mut spaces = core.workspaces();
+        spaces.workspaces[0].policy.max_preset = Some(Preset::AskBeforeCommands);
+        core.set_workspaces(spaces).unwrap();
+        let full = StartOptions { chat: true, preset: Some(Preset::FullAccess), ..Default::default() };
+        assert!(core.acp_start_plan(None, None, registry::OPENMA, full).is_err());
+        assert_ne!(pi_profile(data.path(), ThreadId(1), false), pi_profile(data.path(), ThreadId(2), false));
+        assert_ne!(pi_profile(data.path(), ThreadId(1), false), pi_profile(data.path(), ThreadId(1), true));
     }
 
     #[tokio::test]

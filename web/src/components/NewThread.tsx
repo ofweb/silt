@@ -15,7 +15,19 @@ import {
   type ThreadSummary,
   type WorkspaceView,
 } from '../api'
-import { agentName, agentRefused, capOf, modeRefused, presetRefused, rulesLine, serverLine, within, workspaceOf } from '../rules'
+import {
+  agentName,
+  agentRefused,
+  capOf,
+  modeRefused,
+  agentPresetRefused,
+  OPENMA,
+  OPENMA_NOTICE,
+  rulesLine,
+  serverLine,
+  within,
+  workspaceOf,
+} from '../rules'
 import { threadDoing } from '../threadLook'
 import { useNow } from '../now'
 import { isMulti, projectName, shortPath } from '../projects'
@@ -1071,7 +1083,9 @@ export function NewThread() {
     startingValue(setting, chosenSettings[setting.id], agentDefaults?.settings?.[setting.id])
   // The preset is the one control for every agent; the agent starts in the mode that does what it says (ADR 0114).
   // One without an auto mode has Silt check its commands on Auto (ADR 0132).
-  const refusedPreset = (id: Preset) => presetRefused(workspace, id, sandboxed)
+  const refusedPreset = (id: Preset) => agentPresetRefused(agent, workspace, id, sandboxed)
+  const pi = agent === OPENMA && chosenWhere !== 'cloud'
+  const needsFull = pi && (chosenPreset !== 'full_access' || capped !== 'full_access')
   const preset: Preset = refusedPreset(capped) && capped === 'auto' ? 'ask_before_commands' : capped
   const own = ownModes(seen?.modes)
   const inOwn = own.find((mode) => mode.id === chosenMode)?.id
@@ -1110,6 +1124,7 @@ export function NewThread() {
   }
 
   const start = (background: boolean) => {
+    if (needsFull) return
     setError(undefined)
     if (failure) {
       setError(failure)
@@ -1233,7 +1248,7 @@ export function NewThread() {
     start(background)
   })
 
-  const ready = !starting && Boolean(project) && (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
+  const ready = !needsFull && !starting && Boolean(project) && (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
   const send = useHeldSend(choices.isPending, ready, () => start(false))
 
   if (choices.isSuccess && clones.length === 0) {
@@ -1342,7 +1357,7 @@ export function NewThread() {
                       onChange={(chosen) => {
                         setAgent(chosen)
                         setChosenSettings({})
-                        if (chosenMode !== undefined) {
+                        if (chosenMode !== undefined || agent === OPENMA || chosen === OPENMA) {
                           setChosenMode(undefined)
                           setChosenPreset(undefined)
                         }
@@ -1354,7 +1369,8 @@ export function NewThread() {
                   )}
                   <PermissionChip
                     checked={checkedBySilt(modes)}
-                    value={preset}
+                    fullOnly={pi}
+                    value={needsFull ? 'ask_for_everything' : preset}
                     onChange={setPreset}
                     refused={refusedPreset}
                     own={
@@ -1481,6 +1497,12 @@ export function NewThread() {
           {chosenWhere === 'local' && busyHere && (
             <p className="mt-1 px-0.5 text-xs text-warn-fg">
               An agent is already working in this project. A second Local one shares its files; pick Worktree to keep them apart.
+            </p>
+          )}
+          {pi && (
+            <p className="mt-2 text-xs text-fg-2">
+              {refusedPreset('full_access') ??
+                (needsFull ? OPENMA_NOTICE : 'Full access lets Pi run commands and edit files without asking.')}
             </p>
           )}
           {error && <p className="mt-2 text-sm whitespace-pre-wrap text-danger">{error}</p>}

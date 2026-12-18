@@ -1,1 +1,2 @@
 - Browse OpenRouter models and compare provider prices in the composer. Pick a model the current agent offers and check key usage and available credits.
+- Run [Pi with OpenMA](docs/guide/agents.md#pi-with-openma) using Full access. Each thread has its own Pi settings.

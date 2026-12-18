@@ -40,7 +40,7 @@ import { isModel } from '../agentSettings'
 import { useSandboxChoice } from '../sandbox'
 import { addComputerItem, useComputerChoice } from '../computerView'
 import { ComputerChip } from './ComputerChip'
-import { agentRefused, modeRefused, presetRefused, workspaceOf } from '../rules'
+import { OPENMA, agentPresetRefused, OPENMA_NOTICE, agentRefused, modeRefused, presetRefused, workspaceOf } from '../rules'
 import { ATTACH, useAttachments } from '../attachments'
 import { AttachedFiles } from './Attachments'
 import { ChipSelect } from './ChipSelect'
@@ -848,6 +848,7 @@ export function AgentDock({
   // Idle, the box starts an agent here with the draft as its first prompt, as New thread does.
   const start = () => {
     if (!startable) return
+    if (agent === OPENMA && preset !== 'full_access') return setError(OPENMA_NOTICE)
     const settings = seenSettings.map((setting): [string, string] => [setting.id, startValue(setting)])
     optimistic((text, files) => {
       const started = api.startAgent(
@@ -1041,7 +1042,7 @@ export function AgentDock({
   const attachable = (live || startable) && !hosted()
   const attach = (files: File[], pasted = false) => act(add(files, pasted))
 
-  const refusedPreset = (id: Preset) => presetRefused(workspace, id)
+  const refusedPreset = (id: Preset) => agentPresetRefused(ownAgent, workspace, id)
   // Running, the chip stops the agent wherever it is; another agent takes over only where this daemon can start one.
   const switchable = live && !hosted() && status.agent_id !== '' && agents.length > 0
   // A server before it relayed the agent's id leaves it out; its name still finds its mark.
@@ -1098,7 +1099,10 @@ export function AgentDock({
           value={runningId}
           agents={switchable ? agents : [{ id: runningId, name: status.agent }]}
           onChange={(chosen) => switchable && switchAgent(chosen)}
-          refused={(id) => agentRefused(workspace, id)}
+          refused={(id) =>
+            agentRefused(workspace, id) ??
+            (id === OPENMA && preset !== 'full_access' ? 'Choose Full access before switching to Pi.' : undefined)
+          }
           footer={switchable ? 'Another agent here takes the thread over' : undefined}
           onStop={() => act(api.stopAgent(thread))}
         />
@@ -1113,6 +1117,7 @@ export function AgentDock({
         <PermissionChip
           value={preset}
           onChange={choosePreset}
+          fullOnly={ownAgent === OPENMA}
           refused={refusedPreset}
           checked={checkedBySilt(agentModes)}
           judge={
@@ -1265,13 +1270,21 @@ export function AgentDock({
         ]}
       />
       {statusLine}
-      {preset === 'full_access' && (
+      {ownAgent === OPENMA ? (
         <p className="px-1 text-xs text-fg-2">
-          <Icon name="alert" className="mr-1 inline h-3 w-3 text-warn" />
-          {ownChosen && presetForOwnMode(ownChosen.id) === 'full_access'
-            ? `${ownChosen.name}: nothing asks, and ${agentCalled || 'the agent'} keeps going until it's done; its own sandbox is all that limits it.`
-            : "Full access: nothing asks; the agent's own sandbox is all that limits it."}
+          {preset === 'full_access'
+            ? 'Full access lets Pi run commands and edit files without asking.'
+            : (refusedPreset('full_access') ?? OPENMA_NOTICE)}
         </p>
+      ) : (
+        preset === 'full_access' && (
+          <p className="px-1 text-xs text-fg-2">
+            <Icon name="alert" className="mr-1 inline h-3 w-3 text-warn" />
+            {ownChosen && presetForOwnMode(ownChosen.id) === 'full_access'
+              ? `${ownChosen.name}: nothing asks, and ${agentCalled || 'the agent'} keeps going until it's done; its own sandbox is all that limits it.`
+              : "Full access: nothing asks; the agent's own sandbox is all that limits it."}
+          </p>
+        )
       )}
       {(status?.error || error) && <p className="px-1 text-sm text-danger">{status?.error ?? error}</p>}
     </section>

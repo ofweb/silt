@@ -284,6 +284,9 @@ impl Core {
 
     /// Whether the workspace lets `info`'s agent run, and so judge.
     fn judge_allowed(&self, workspace: &silt_workspace::Workspace, info: &AgentInfo) -> bool {
+        if info.id == registry::OPENMA {
+            return false;
+        }
         let custom = registry::custom(&self.data_dir).iter().any(|own| own.id == info.id);
         let choice = if custom {
             silt_workspace::AgentChoice::Custom { name: info.name.clone() }
