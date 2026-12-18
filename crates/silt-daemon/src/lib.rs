@@ -82,6 +82,7 @@ mod multi_resume;
 pub mod network;
 mod notes;
 mod off_core;
+mod openrouter;
 mod page;
 pub mod paths;
 pub mod peers;

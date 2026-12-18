@@ -51,6 +51,8 @@ function Catalogue({ workspace, model, onPick }: Props) {
     queryKey: ['openrouter', workspace, 'account'],
     queryFn: () => api.routerAccount(workspace),
     gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   })
   const providers = useQuery({
@@ -87,7 +89,13 @@ function Catalogue({ workspace, model, onPick }: Props) {
       {account.error ? (
         <p>{account.error.message}</p>
       ) : a === null ? (
-        <p>Set OPENROUTER_API_KEY for the daemon to see key usage.</p>
+        <p>
+          Add a 1Password reference in{' '}
+          <a className="text-accent-fg" href="/settings/openrouter">
+            Settings › OpenRouter
+          </a>{' '}
+          or set OPENROUTER_API_KEY.
+        </p>
       ) : a ? (
         <div className="rounded-sm bg-surface-2 p-2 tabular-nums">
           <div className="flex justify-between">
@@ -97,6 +105,7 @@ function Catalogue({ workspace, model, onPick }: Props) {
           <div>
             Key spend · Today {money(a.daily)} · Week {money(a.weekly)} · Month {money(a.monthly)}
           </div>
+          {a.billing_error && <p>Check the billing reference and Billing read permission.</p>}
           {a.remaining !== null && <div>Key budget remaining {money(a.remaining)}</div>}
         </div>
       ) : (

@@ -705,6 +705,16 @@ impl Core {
         let mut seen = read_seen(&self.data_dir);
         let now = now_ms();
         let installed = agents_here(&self.data_dir);
+        // A newly connected vault can change Pi's model list immediately.
+        let changed = crate::openrouter::changed_ms(&self.data_dir);
+        if changed <= now {
+            if seen.get(registry::OPENMA).is_some_and(|s| s.seen_ms < changed) {
+                seen.remove(registry::OPENMA);
+            }
+            if self.asked.get(registry::OPENMA).is_some_and(|asked| *asked < changed) {
+                self.asked.remove(registry::OPENMA);
+            }
+        }
         // What each offers as last seen here, else as Silt knows it; one not asked lately is asked again, behind the answer.
         let asking = std::env::var_os("SILT_ASK_AGENTS").is_none_or(|value| value != "0");
         while self.probes.try_join_next().is_some() {}
@@ -909,6 +919,7 @@ impl Core {
             .is_some_and(|thread| self.research.role(thread).isolated());
         // A Deep Research run's own thread reaches only what its part needs (ADR 0164).
         let reach = if isolated { reach.map(crate::research::isolated_reach) } else { reach };
+        pi_reference(&self.data_dir, &info, reach.as_ref())?;
         if allowed != asked {
             options.preset = allowed;
         }
@@ -3256,6 +3267,26 @@ fn pi_profile(data: &Path, thread: ThreadId, sandboxed: bool) -> PathBuf {
     data.join("pi").join(if sandboxed { "sandbox" } else { "threads" }).join(thread.to_string())
 }
 
+fn pi_reference(data: &Path, info: &AgentInfo, reach: Option<&silt_workspace::Reach>) -> Result<Option<String>, CoreError> {
+    use silt_workspace::Network;
+    if info.id != registry::OPENMA {
+        return Ok(None);
+    }
+    let refs = crate::openrouter::References::load(data).map_err(|e| CoreError::Invalid(e.into()))?;
+    if refs.inference.is_empty() {
+        return Ok(None);
+    }
+    if registry::openma(data).as_ref() != Some(info) {
+        return Err(CoreError::Invalid("1Password requires the built-in Pi (OpenMA) adapter.".into()));
+    }
+    if !cfg!(unix) || !reach.is_some_and(|r| matches!(r.network, Network::Gateway | Network::Full)) {
+        return Err(CoreError::Invalid(
+            "To use Pi with 1Password, enable Silt’s sandbox with Gateway or Full network access.".into(),
+        ));
+    }
+    Ok(Some(refs.inference))
+}
+
 pub(crate) fn sandboxed(
     start: &mut Start,
     given: Vec<(String, String)>,
@@ -3263,6 +3294,7 @@ pub(crate) fn sandboxed(
     thread: ThreadId,
     data_dir: &Path,
     sandbox: &AcpSandbox,
+    router: Option<&secrecy::SecretString>,
 ) -> Result<Vec<tokio::task::JoinHandle<()>>, CoreError> {
     let key = silt_workspace::agent_key(&info.id);
     let agent = silt_agents::AGENTS.iter().copied().find(|agent| silt_workspace::agent_key(agent.id()) == key);
@@ -3297,6 +3329,7 @@ pub(crate) fn sandboxed(
             relayed: sandbox.relayed.clone(),
         },
         pi.as_deref(),
+        router,
     )?;
     let all = prepared.command(&start.program, &start.args);
     start.program = all[0].to_string_lossy().into_owned();
@@ -3672,10 +3705,15 @@ async fn ask_agent(
     if let Err(error) = std::fs::create_dir_all(&cwd) {
         return (Probe::Failed(format!("could not make {}: {error}", cwd.display())), None);
     }
+    let mut probe_env: Vec<_> = registry::agent_environment(&info.id, data_dir).into_iter().chain(env).collect();
+    if info.id == registry::OPENMA && crate::openrouter::References::load(data_dir).is_ok_and(|r| !r.inference.is_empty()) {
+        probe_env.retain(|(name, _)| name != "OPENROUTER_API_KEY");
+        probe_env.push(("OPENROUTER_API_KEY".into(), "silt-placeholder".into()));
+    }
     let start = Start {
         program,
         args,
-        env: registry::agent_environment(&info.id, data_dir).into_iter().chain(env).collect(),
+        env: probe_env,
         cwd,
         mcp: None,
         computer: None,
@@ -4070,10 +4108,24 @@ pub(crate) fn spawn_agent(
         }
         // What answers the sandbox's relays, such as its gateway, for as
         // long as the agent runs.
+        let router = match pi_reference(&data_dir, &info, sandbox.as_ref().map(|s| &s.reach)) {
+            Ok(Some(reference)) => {
+                crate::openrouter::resolve(&reference).await.map(Some).map_err(|e| CoreError::Invalid(e.into()))
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let router = match router {
+            Ok(key) => key,
+            Err(e) => {
+                let _ = events.send(Event::Acp { thread, run, event: AcpEvent::Started(Err(e.to_string())) });
+                return;
+            }
+        };
         let mut outside = Vec::new();
         if let Some(sandbox) = sandbox {
             start.env = inherited;
-            match sandboxed(&mut start, given, &info, thread, &data_dir, &sandbox) {
+            match sandboxed(&mut start, given, &info, thread, &data_dir, &sandbox, router.as_ref()) {
                 Ok(started) => outside = started,
                 Err(error) => {
                     let message = format!("couldn't start {} in Silt's sandbox: {error}", info.name);
@@ -4083,6 +4135,7 @@ pub(crate) fn spawn_agent(
                 }
             }
         }
+        drop(router);
         let _ended = Aborting(outside);
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let handle = silt_acp::start(start.for_agent(&info.id), sender);
@@ -4533,6 +4586,38 @@ mod tests {
         let core = Core::load(store, ActorId(1), data.path(), events).await.expect("loads");
         assert_eq!(core.agent_state(thread), Some(AgentState::Stopped));
         assert_eq!(core.store.agent_runs().await.expect("reads")[&thread].state, "stopped");
+    }
+
+    #[test]
+    fn openrouter_vault_requires_the_builtin_adapter_and_gateway() {
+        use silt_workspace::{Network, Reach};
+        let data = tempfile::tempdir().unwrap();
+        let modules = data.path().join("agents/openma-pi/node_modules");
+        for file in ["@openma/pi-acp/dist/bin.js", "@earendil-works/pi-coding-agent/package.json"] {
+            let path = modules.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let mut info = registry::openma(data.path()).unwrap();
+        let inference = "op://Private/OpenRouter/key";
+        let mut refs =
+            crate::openrouter::References { inference: String::new(), billing: "op://Private/OpenRouter/billing".into() };
+        refs.save(data.path()).unwrap();
+        assert!(pi_reference(data.path(), &info, None).unwrap().is_none());
+        refs.inference = inference.into();
+        refs.save(data.path()).unwrap();
+        assert!(pi_reference(data.path(), &info, None).is_err());
+        for network in Network::ALL {
+            let reach = Reach { network, ..Default::default() };
+            let key = pi_reference(data.path(), &info, Some(&reach));
+            if cfg!(unix) && matches!(network, Network::Gateway | Network::Full) {
+                assert_eq!(key.unwrap().as_deref(), Some(inference));
+            } else {
+                assert!(key.is_err());
+            }
+        }
+        info.distribution = Default::default();
+        assert!(pi_reference(data.path(), &info, Some(&Reach::default())).is_err());
     }
 
     #[tokio::test]

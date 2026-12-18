@@ -604,7 +604,7 @@ async fn judge(thread: ThreadId, data_dir: &Path, judge: JudgeStart) -> Result<V
     if let Some(sandbox) = &sandbox {
         std::fs::create_dir_all(&sandbox.scratch).map_err(|error| error.to_string())?;
         start.env = inherited;
-        outside = crate::acp::sandboxed(&mut start, given, &info, thread, data_dir, sandbox)
+        outside = crate::acp::sandboxed(&mut start, given, &info, thread, data_dir, sandbox, None)
             .map_err(|error| format!("{} couldn't start in Silt's sandbox: {error}", info.name))?;
     }
     let _ended = Aborting(outside);

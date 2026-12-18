@@ -146,16 +146,32 @@ the agent advertises. **Use model** applies that exact choice through the
 agent's model picker. If the agent has no matching choice, you can still
 browse prices. Try OpenCode with an OpenRouter key.
 
-Start the daemon with `OPENROUTER_API_KEY` in its environment. OpenCode
-receives this variable. Restart the daemon after changing it. A workspace
-value takes precedence for that workspace's account view and agent runs.
-Key spend includes other clients using the same key.
+### Connect 1Password
 
-If the key cannot read the account balance, you can save an optional
-OpenRouter management key in `$SILT_HOME/openrouter-billing-key`. Keep the
-file private to your user. Choose **Billing → Read Only** and check that
-both keys belong to the same account. Silt uses this file only to read
-credits. Remove it to disconnect billing access, then select **Refresh**.
+Install the 1Password CLI on the machine running Silt and enable CLI
+integration in the 1Password desktop app. Save your OpenRouter inference
+key in 1Password. Copy its secret reference, such as
+`op://Private/OpenRouter/inference`, into **Settings › OpenRouter**.
+
+If OpenRouter denies access to credits, add a separate management key
+reference with **Billing → Read Only**. Check that the keys belong to the
+same account. Silt uses the billing key only for the balance.
+
+Choose **Check 1Password** to check that the CLI can read the fields.
+Choose **Save references**, then open **OpenRouter** in the composer to
+check usage and credits. Key spend includes other clients using the same
+key. Opening the account view or starting Pi may prompt you to unlock
+1Password. Model discovery alone leaves the vault closed.
+
+Silt saves references in `openrouter.json` in its data folder. Remove any
+old `openrouter-billing-key` file once you have moved the key to your vault.
+Silt ignores that file. **Disconnect** removes both references. Stop
+existing runs to end their access.
+
+The inference reference applies to Pi and the account view. With the
+reference blank, Silt checks `OPENROUTER_API_KEY` in the workspace, then
+in the daemon environment. OpenCode still uses its own sign-in or the
+environment. Restart the daemon after changing its environment.
 
 Settings › Network controls catalogue access through **Model prices** and
 account access through **Plan usage**. The browser is unavailable in Local
@@ -168,17 +184,13 @@ Pi (OpenMA) runs commands and edits files without asking. It requires
 workspace limits still apply. If the workspace forbids Full access, choose
 another agent.
 
-Install the adapter and Pi SDK together with Node.js 22.19 or newer.
-On Linux or macOS, run these commands on the machine that runs the agent.
+With Node.js 22.19 or newer and npm on the daemon’s path, open
+**Settings › OpenRouter** and choose **Install Pi and OpenMA**.
+Silt installs the two packages together in its data folder.
 
-```sh
-data="${SILT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/silt}"
-mkdir -p "$data/agents/openma-pi"
-npm install --prefix "$data/agents/openma-pi" --ignore-scripts --save-exact \
-  @openma/pi-acp@0.1.9 @earendil-works/pi-coding-agent@1.5.2
-```
-
-Start Silt with `OPENROUTER_API_KEY` set and Node on its path. Choose
+For 1Password, enable Silt’s sandbox on Linux or macOS with **Gateway**
+or **Full** network access. Silt’s gateway adds the inference key to
+OpenRouter requests. Pi receives a placeholder. Choose
 **Pi (OpenMA)** in a new thread or chat. Pick **Choose permissions**,
 then **Full access**, and select a model under **OpenRouter**. The
 registry's **pi ACP** is a separate adapter.

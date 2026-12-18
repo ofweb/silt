@@ -5,7 +5,8 @@ import { DEFAULT_PRESETS } from '../agentState'
 import { PermissionChip } from './AgentPickers'
 import { api, type ChatSettings } from '../api'
 import { keys, message } from '../query'
-import { hosted, serverName } from '../served'
+import { OpenRouterSettings } from './OpenRouterSettings'
+import { hosted, onLan, serverName } from '../served'
 import { Button, Dot, EmptyState, Input, cx, toast } from '../ui'
 import { Devices } from './Devices'
 import { inDesktop } from '../desktop'
@@ -53,6 +54,7 @@ const GROUPS: { label: string; sections: { id: string; label: string }[] }[] = [
       ...(hosted() ? [] : [{ id: 'chats', label: 'Chats' }]),
       ...(hosted() ? [] : [{ id: 'memory', label: 'Memory' }]),
       ...(hosted() ? [] : [{ id: 'models', label: 'Local models' }]),
+      ...(hosted() || onLan() ? [] : [{ id: 'openrouter', label: 'OpenRouter' }]),
       ...(hosted() ? [] : [{ id: 'dictation', label: 'Dictation' }]),
       { id: 'notifications', label: 'Notifications' },
       { id: 'appearance', label: 'Appearance' },
@@ -263,6 +265,7 @@ export function Settings() {
     notifications: <Notifications />,
     chats: <Chats />,
     models: <LocalModelsSettings />,
+    openrouter: <OpenRouterSettings />,
     dictation: <DictationSettings />,
     workspaces: <WorkspacesSettings />,
     plugins: <PluginsSettings />,

@@ -226,10 +226,14 @@ impl Run<'_> {
 
 /// Writes the run's plan and works out how to start it sandboxed.
 pub fn prepare(run: &Run<'_>) -> Result<Sandboxed, CoreError> {
-    prepare_acp(run, None)
+    prepare_acp(run, None, None)
 }
 
-pub(crate) fn prepare_acp(run: &Run<'_>, pi_profile: Option<&Path>) -> Result<Sandboxed, CoreError> {
+pub(crate) fn prepare_acp(
+    run: &Run<'_>,
+    pi_profile: Option<&Path>,
+    router: Option<&secrecy::SecretString>,
+) -> Result<Sandboxed, CoreError> {
     let lookup = |name: &str| {
         run.given.iter().rev().chain(run.env.iter().rev()).find(|(key, _)| key == name).map(|(_, value)| value.clone())
     };
@@ -369,7 +373,7 @@ pub(crate) fn prepare_acp(run: &Run<'_>, pi_profile: Option<&Path>) -> Result<Sa
             });
         }
     }
-    let Relays { outside, env: mut extra_env, mut missing } = relays(run, &mut plan, pi_profile.is_some())?;
+    let Relays { outside, env: mut extra_env, mut missing } = relays(run, &mut plan, pi_profile.is_some(), router)?;
     missing.extend(handed_missing);
     extra_env.extend(devices(run, &mut plan));
     if let Some(own) = &own_config {
@@ -541,7 +545,12 @@ struct Relays {
 /// The relays the run's rules give it: to the gateway, and to the ports its
 /// workspace hands it.
 #[cfg(unix)]
-fn relays(run: &Run<'_>, plan: &mut silt_workspace::SandboxPlan, pi: bool) -> Result<Relays, CoreError> {
+fn relays(
+    run: &Run<'_>,
+    plan: &mut silt_workspace::SandboxPlan,
+    pi: bool,
+    router: Option<&secrecy::SecretString>,
+) -> Result<Relays, CoreError> {
     let mut relays = Relays::default();
     // Where GitHub's plugin is on, GitHub is reached through it alone.
     let github = crate::plugins::wasm::github_on(run.data_dir, run.workspace);
@@ -560,6 +569,12 @@ fn relays(run: &Run<'_>, plan: &mut silt_workspace::SandboxPlan, pi: bool) -> Re
         };
         let stored = keyring_keys(run.agent, &set);
         let (model_credentials, model_placeholders) = model_keys(run.agent, pi, &|name| {
+            if name == "OPENROUTER_API_KEY"
+                && let Some(secret) = router
+            {
+                use secrecy::ExposeSecret;
+                return Some(secret.expose_secret().to_owned());
+            }
             set(name).or_else(|| stored.iter().find(|(variable, _)| *variable == name).map(|(_, key)| key.clone()))
         });
         credentials.extend(model_credentials);
@@ -633,7 +648,12 @@ fn relays(run: &Run<'_>, plan: &mut silt_workspace::SandboxPlan, pi: bool) -> Re
 }
 
 #[cfg(not(unix))]
-fn relays(_run: &Run<'_>, _plan: &mut silt_workspace::SandboxPlan, _pi: bool) -> Result<Relays, CoreError> {
+fn relays(
+    _run: &Run<'_>,
+    _plan: &mut silt_workspace::SandboxPlan,
+    _pi: bool,
+    _router: Option<&secrecy::SecretString>,
+) -> Result<Relays, CoreError> {
     Ok(Relays::default())
 }
 

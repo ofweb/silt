@@ -486,7 +486,7 @@ pub fn local_agent(silt: &Path) -> AgentInfo {
 /// The optional in-process Pi SDK adapter, separate from the registry's pi-acp.
 pub const OPENMA: &str = "openma-pi";
 
-fn openma(data: &Path) -> Option<AgentInfo> {
+pub fn openma(data: &Path) -> Option<AgentInfo> {
     let modules = data.join("agents/openma-pi/node_modules");
     let adapter = modules.join("@openma/pi-acp/dist/bin.js");
     let sdk = modules.join("@earendil-works/pi-coding-agent");

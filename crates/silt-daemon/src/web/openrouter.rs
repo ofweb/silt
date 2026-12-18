@@ -1,6 +1,8 @@
-//! Read-only OpenRouter data for the local composer. Never proxy arbitrary
+//! Local OpenRouter setup and composer data. Never proxy arbitrary
 //! URLs, upstream error bodies or account identifiers to the page.
 use super::{Failed, HttpResponse, IntoResponse, Json, Query, Request, State, StatusCode, Web, answer};
+use crate::openrouter::{References, resolve};
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,6 +18,86 @@ fn failure(message: &str) -> Failed {
     Failed { status: StatusCode::BAD_GATEWAY, message: message.into() }
 }
 
+fn local(web: &Web) -> Result<(), Failed> {
+    if web.lan.is_some() {
+        return Err(failure("Configure OpenRouter on the daemon machine."));
+    }
+    Ok(())
+}
+
+pub(super) async fn settings(State(web): State<Web>) -> Result<HttpResponse, Failed> {
+    local(&web)?;
+    let data = crate::paths::data_dir();
+    let refs = References::load(&data).map_err(failure)?;
+    let path = silt_os::program_path();
+    let found = |name| silt_os::find_program(name, &path).is_some();
+    let view = json!({"refs":refs,"op":found("op"),"installed":silt_acp::registry::openma(&data).is_some(),
+        "installer":found("node")&&found("npm"),"legacy":data.join("openrouter-billing-key").exists()});
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
+}
+
+pub(super) async fn save(State(web): State<Web>, Json(refs): Json<References>) -> Result<Json<bool>, Failed> {
+    local(&web)?;
+    refs.save(&crate::paths::data_dir()).map_err(failure)?;
+    Ok(Json(true))
+}
+
+pub(super) async fn check(State(web): State<Web>, Json(refs): Json<References>) -> Result<Json<bool>, Failed> {
+    local(&web)?;
+    refs.validate().map_err(failure)?;
+    for reference in [refs.inference, refs.billing].iter().filter(|r| !r.is_empty()) {
+        resolve(reference).await.map_err(failure)?;
+    }
+    Ok(Json(true))
+}
+
+pub(super) async fn install(State(web): State<Web>) -> Result<Json<bool>, Failed> {
+    use std::process::Stdio;
+    local(&web)?;
+    let data = crate::paths::data_dir();
+    if crate::network::allowed(&data).offline {
+        return Err(failure("Turn off offline mode to install Pi."));
+    }
+    let agents = data.join("agents");
+    let dest = agents.join("openma-pi");
+    if dest.exists() {
+        return Err(failure("The Pi installation folder already exists. Check agents/openma-pi."));
+    }
+    let staging_error = |_| failure("Cannot prepare the Pi installation folder.");
+    std::fs::create_dir_all(&agents).map_err(staging_error)?;
+    let stage = tempfile::tempdir_in(&data).map_err(staging_error)?;
+    let prefix = stage.path().join("agents/openma-pi");
+    std::fs::create_dir_all(&prefix).map_err(staging_error)?;
+    let path = silt_os::program_path();
+    let npm = silt_os::find_program("npm", &path).ok_or_else(|| failure("Install Node.js and npm first."))?;
+    let mut command = tokio::process::Command::new(npm);
+    command
+        .current_dir(stage.path())
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", stage.path())
+        .args(["install", "--prefix"])
+        .arg(&prefix)
+        .args([
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--save-exact",
+            "@openma/pi-acp@0.1.9",
+            "@earendil-works/pi-coding-agent@1.5.2",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(240), command.status()).await;
+    if !matches!(status,Ok(Ok(s)) if s.success()) || silt_acp::registry::openma(stage.path()).is_none() {
+        return Err(failure("Pi installation failed. Check Node.js, npm and access to the npm registry."));
+    }
+    std::fs::rename(prefix, dest).map_err(|_| failure("Cannot finish the Pi installation."))?;
+    Ok(Json(true))
+}
+
 fn model_path(id: &str) -> Option<String> {
     let (owner, model) = id.split_once('/')?;
     let valid =
@@ -23,9 +105,9 @@ fn model_path(id: &str) -> Option<String> {
     (valid(owner) && valid(model)).then(|| format!("models/{owner}/{model}/endpoints"))
 }
 
-async fn get(client: &reqwest::Client, path: &str, key: Option<&str>) -> Result<Value, Failed> {
+async fn get(client: &reqwest::Client, path: &str, key: Option<&SecretString>) -> Result<Value, Failed> {
     let request = client.get(format!("https://openrouter.ai/api/v1/{path}"));
-    let request = if let Some(key) = key { request.bearer_auth(key) } else { request };
+    let request = if let Some(key) = key { request.bearer_auth(key.expose_secret()) } else { request };
     let response = request.send().await.map_err(|_| failure("Cannot reach OpenRouter"))?;
     if !response.status().is_success() {
         return Err(failure(match response.status().as_u16() {
@@ -70,20 +152,31 @@ pub(super) async fn read(State(web): State<Web>, Query(query): Query<Lookup>) ->
         .build()
         .map_err(|_| failure("Cannot start OpenRouter client"))?;
     let result = if query.account {
-        let env = std::env::var("OPENROUTER_API_KEY").ok();
-        let Some(key) = space["workspace"]["env"]["OPENROUTER_API_KEY"].as_str().or(env.as_deref()).filter(|s| !s.is_empty())
-        else {
+        let refs = References::load(&data).map_err(failure)?;
+        let key = if refs.inference.is_empty() {
+            space["workspace"]["env"]["OPENROUTER_API_KEY"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| std::env::var("OPENROUTER_API_KEY").ok())
+                .filter(|s| !s.is_empty())
+                .map(SecretString::from)
+        } else {
+            Some(resolve(&refs.inference).await.map_err(failure)?)
+        };
+        let Some(key) = key.as_ref() else {
             return Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(Value::Null)).into_response());
         };
         let (usage, credits) = tokio::join!(get(&client, "key", Some(key)), get(&client, "credits", Some(key)));
         let usage = usage?;
-        let fallback = if matches!(&credits, Err(error) if error.status == StatusCode::FORBIDDEN) {
-            tokio::fs::read_to_string(data.join("openrouter-billing-key")).await.ok()
+        let fallback = if !refs.billing.is_empty() && matches!(&credits, Err(error) if error.status == StatusCode::FORBIDDEN) {
+            resolve(&refs.billing).await.ok()
         } else {
             None
         };
-        let credits = if let Some(secret) = &fallback { get(&client, "credits", Some(secret.trim())).await } else { credits };
-        summary(&usage, &credits.unwrap_or_default(), fallback.is_some())
+        let credits = if let Some(secret) = &fallback { get(&client, "credits", Some(secret)).await } else { credits };
+        let mut view = summary(&usage, &credits.unwrap_or_default(), fallback.is_some());
+        view["billing_error"] = json!(!refs.billing.is_empty() && view["balance"].is_null());
+        view
     } else if let Some(model) = query.model {
         let path = model_path(&model).ok_or_else(|| failure("Invalid model ID"))?;
         let data = get(&client, &path, None).await?;
