@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentChoiceItem, AgentSetting } from './api'
-import { effortLevel, isContext } from './agentSettings'
+import type { AgentChoiceItem, AgentSetting, RouterModel } from './api'
+import { effortLevel, isContext, withRouterEffort } from './agentSettings'
 
 const choices = (...ids: string[]): AgentChoiceItem[] =>
   ids.map((id) => ({
@@ -53,5 +53,54 @@ describe('isContext', () => {
     expect(isContext(setting('model', 'Model', 'model'))).toBe(false)
     expect(isContext(setting('reasoning_effort', 'Reasoning Effort', 'thought_level'))).toBe(false)
     expect(isContext(setting('agent', 'Agent'))).toBe(false)
+  })
+})
+
+describe('withRouterEffort', () => {
+  const model: AgentSetting = {
+    id: 'model',
+    name: 'OpenRouter',
+    category: 'model',
+    current: 'openrouter/deepseek/deepseek-v4-flash',
+    choices: [],
+  }
+  const flash = (efforts: string[], default_effort: string | null): RouterModel => ({
+    id: 'deepseek/deepseek-v4-flash',
+    name: 'Flash',
+    pricing: {},
+    context: null,
+    tools: true,
+    efforts,
+    default_effort,
+  })
+  const chosen =
+    (picked: Record<string, string>) =>
+    (setting: AgentSetting): string =>
+      picked[setting.id] ?? setting.current
+
+  it('offers the efforts the model lists, from the least reasoning to the most, at its default', () => {
+    const { settings, value } = withRouterEffort([model], chosen({}), flash(['max', 'high', 'low', 'none'], 'high'))
+    const effort = settings[1]
+    expect(effort.category).toBe('thought_level')
+    expect(effort.choices.map((choice) => choice.name)).toEqual(['Off', 'Low', 'High', 'Max'])
+    expect(value(effort)).toBe('high')
+  })
+
+  it('keeps a choice the model takes and falls back from one it does not', () => {
+    const model_ = flash(['max', 'high', 'low', 'none'], 'high')
+    const low = withRouterEffort([model], chosen({ reasoning: 'low' }), model_)
+    expect(low.value(low.settings[1])).toBe('low')
+    const xhigh = withRouterEffort([model], chosen({ reasoning: 'xhigh' }), model_)
+    expect(xhigh.value(xhigh.settings[1])).toBe('high')
+    const kept = { id: 'reasoning', name: 'Reasoning', category: 'thought_level', current: 'max', choices: [] }
+    const again = withRouterEffort([model, kept], chosen({}), model_)
+    expect(again.settings).toHaveLength(2)
+    expect(again.value(again.settings[1])).toBe('max')
+  })
+
+  it('drops the effort for a model that lists none and waits for the catalogue', () => {
+    const kept = { id: 'reasoning', name: 'Reasoning', category: 'thought_level', current: 'max', choices: [] }
+    expect(withRouterEffort([model, kept], chosen({}), flash([], null)).settings).toEqual([model])
+    expect(withRouterEffort([model, kept], chosen({}), undefined).settings).toEqual([model, kept])
   })
 })

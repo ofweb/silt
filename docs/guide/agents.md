@@ -162,8 +162,9 @@ workspaces block the remote agent.
    project files and asks you before running a shell command.
 
 Silt checks the model at startup. Stop the agent to choose another model.
-For a model that reasons, **Reasoning** in the model chip sets how hard it
-thinks, from the levels OpenRouter lists for it; until you choose one, the
+For a model that reasons, its effort sets how hard it thinks, from the levels
+OpenRouter lists for it. Choose it in the chip beside the model before the
+agent starts, or in the model chip while it runs; until you choose one, the
 model uses its own default. Silt shows the model's reasoning as it streams
 and sends it back with each tool result, signed or encrypted as the model
 gave it, so the model keeps its plan across tool calls.

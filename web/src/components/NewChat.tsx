@@ -13,6 +13,7 @@ import { addSending } from '../sending'
 import { hosted } from '../served'
 import { Skeleton, toast } from '../ui'
 import { AgentSettings } from './AgentSettings'
+import { useRouterSettings } from '../useRouterSettings'
 import { AttachedFiles } from './Attachments'
 import { AgentChip, PermissionChip } from './AgentPickers'
 import { SandboxChip } from './SandboxChip'
@@ -76,9 +77,13 @@ export function NewChat() {
   const own = ownModes(seen?.modes)
   const inOwn = own.find((mode) => mode.id === chosenMode)?.id
   const refusedOwn = (mode: string) => modeRefused(workspace, agent, mode, sandboxed)
-  const settings = startSettings(seen?.settings ?? [], modes)
-  const settingValue = (setting: AgentSetting) =>
-    startingValue(setting, chosenSettings[setting.id], workspace?.workspace.defaults.agents?.[agent]?.settings?.[setting.id])
+  const { settings, value: settingValue } = useRouterSettings(
+    agent === ROUTER_AGENT,
+    workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined,
+    startSettings(seen?.settings ?? [], modes),
+    (setting: AgentSetting) =>
+      startingValue(setting, chosenSettings[setting.id], workspace?.workspace.defaults.agents?.[agent]?.settings?.[setting.id]),
+  )
   const needsRouterModel =
     agent === ROUTER_AGENT && !settings.some((s) => s.id === 'model' && settingValue(s)?.startsWith('openrouter/'))
   const { attached, add, remove, clear, busy, failure } = useAttachments()

@@ -33,6 +33,7 @@ import { UsageRing } from './UsageRing'
 import { formatKeys, useActions, useShortcut } from '../shortcuts'
 import { Button, Dot, Icon, Input, Kbd, Spinner, buttonClass, toast } from '../ui'
 import { AgentSettings } from './AgentSettings'
+import { useRouterSettings } from '../useRouterSettings'
 import { AgentChip, PermissionChip } from './AgentPickers'
 import { SandboxChip } from './SandboxChip'
 import { JudgeRow } from './AutoJudge'
@@ -775,7 +776,6 @@ export function AgentDock({
   )
   const seenModes = restart.modes?.available
   // Before it runs, the preset says which mode it starts in (ADR 0114).
-  const seenSettings = restart.settings
   const [chosenSettings, setChosenSettings] = useState<Record<string, string>>({})
   // One of the agent's own modes chosen before it starts, or none (null) where a preset was chosen since (ADR 0118).
   const [chosenMode, setChosenMode] = useState<string | null>()
@@ -789,7 +789,12 @@ export function AgentDock({
   const ownChosen = own.find((mode) => mode.id === inMode)
   const inOwn = ownChosen?.id
   const refusedOwn = (mode: string) => modeRefused(workspace, ownAgent, mode)
-  const startValue = (setting: AgentSetting) => restart.value(setting, chosenSettings[setting.id])
+  const { settings: seenSettings, value: startValue } = useRouterSettings(
+    !live && agent === ROUTER_AGENT,
+    workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined,
+    restart.settings,
+    (setting: AgentSetting) => restart.value(setting, chosenSettings[setting.id]),
+  )
   const { attached, add, remove, clear, restore, busy, failure } = useAttachments()
   const [deepResearch, setDeepResearch] = useState<DeepResearchConfig | null>(null)
   const chooseAgent = (chosen: string) => {

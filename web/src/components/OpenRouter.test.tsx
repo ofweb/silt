@@ -12,8 +12,8 @@ function setup(native = false) {
   const id = 'deepseek/deepseek-v4-flash'
   const pricing = { prompt: '0.00000007', completion: '0.00000014' }
   vi.spyOn(api, 'routerModels').mockResolvedValue([
-    { id, name: 'Flash', pricing, context: 1000000, tools: true },
-    { id: 'other/flash', name: 'Other', pricing: {}, context: null, tools: false },
+    { id, name: 'Flash', pricing, context: 1000000, tools: true, efforts: ['high', 'low'], default_effort: 'high' },
+    { id: 'other/flash', name: 'Other', pricing: {}, context: null, tools: false, efforts: [], default_effort: null },
   ])
   vi.spyOn(api, 'routerProviders').mockResolvedValue([{ name: 'Provider', pricing }])
   vi.spyOn(api, 'routerAccount').mockResolvedValue({
@@ -86,4 +86,34 @@ test('the built-in remote agent chooses a tool model without an installed agent 
   fireEvent.click(screen.getByText('Flash'))
   fireEvent.click(await screen.findByText(/Use model/))
   expect(change).toHaveBeenCalledWith('model', 'openrouter/deepseek/deepseek-v4-flash')
+})
+
+test('the built-in remote agent chooses how hard the model reasons before it starts', () => {
+  const onSetting = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AgentSettings
+        nativeRouter
+        routerWorkspace="default"
+        settings={[
+          { id: 'model', name: 'OpenRouter', category: 'model', current: 'openrouter/deepseek/deepseek-v4-flash', choices: [] },
+          {
+            id: 'reasoning',
+            name: 'Reasoning',
+            category: 'thought_level',
+            current: 'high',
+            choices: [
+              { id: 'low', name: 'Low', description: null },
+              { id: 'high', name: 'High', description: null },
+            ],
+          },
+        ]}
+        onSetting={onSetting}
+      />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByText('deepseek/deepseek-v4-flash')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'effort: High' }))
+  fireEvent.click(screen.getByRole('radio', { name: /Low/ }))
+  expect(onSetting).toHaveBeenCalledWith('reasoning', 'low')
 })

@@ -83,6 +83,23 @@ fn summary(key: &Value, credits: &Value, management: bool) -> Value {
         "remaining":key["limit_remaining"].as_f64()})
 }
 
+/// A catalogue entry as the composer lists it, with the reasoning efforts it takes.
+fn listed(m: &Value) -> Option<Value> {
+    let id = m["id"].as_str()?;
+    let efforts: Vec<&str> =
+        m["reasoning"]["supported_efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let default_effort = m["reasoning"]["default_effort"].as_str().filter(|effort| efforts.contains(effort));
+    Some(json!({
+        "id": id,
+        "name": m["name"].as_str().unwrap_or(id),
+        "context": m["context_length"],
+        "pricing": m["pricing"],
+        "tools": m["supported_parameters"].as_array().is_some_and(|p| p.iter().any(|v| v == "tools")),
+        "efforts": efforts,
+        "default_effort": default_effort,
+    }))
+}
+
 pub(super) async fn read(State(web): State<Web>, Query(query): Query<Lookup>) -> Result<HttpResponse, Failed> {
     let data = crate::paths::data_dir();
     let allowed = crate::network::allowed(&data);
@@ -142,11 +159,7 @@ pub(super) async fn read(State(web): State<Web>, Query(query): Query<Lookup>) ->
         )
     } else {
         let data = get(&client, "models", None).await?;
-        json!(data.as_array().ok_or_else(|| failure("Missing models"))?.iter().filter_map(|m| {
-            let id = m["id"].as_str()?;
-            Some(json!({"id":id,"name":m["name"].as_str().unwrap_or(id),"context":m["context_length"],"pricing":m["pricing"],
-                "tools":m["supported_parameters"].as_array().is_some_and(|p|p.iter().any(|v|v=="tools"))}))
-        }).collect::<Vec<_>>())
+        json!(data.as_array().ok_or_else(|| failure("Missing models"))?.iter().filter_map(listed).collect::<Vec<_>>())
     };
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
 }
@@ -161,6 +174,19 @@ mod tests {
         for bad in ["../credits", "a/b/c", "a/b?key", "a/%2e", "/b"] {
             assert!(model_path(bad).is_none());
         }
+    }
+
+    #[test]
+    fn lists_the_efforts_a_model_takes() {
+        let model = json!({"id":"deepseek/deepseek-v4-flash","supported_parameters":["tools","reasoning"],
+            "reasoning":{"supported_efforts":["max","high","low","none"],"default_effort":"high"}});
+        let view = listed(&model).unwrap();
+        assert_eq!(view["efforts"], json!(["max", "high", "low", "none"]));
+        assert_eq!(view["default_effort"], "high");
+        assert_eq!(view["name"], "deepseek/deepseek-v4-flash");
+        let odd = json!({"id":"a/b","reasoning":{"supported_efforts":["low"],"default_effort":"max"}});
+        assert!(listed(&odd).unwrap()["default_effort"].is_null());
+        assert_eq!(listed(&json!({"id":"a/c"})).unwrap()["efforts"], json!([]));
     }
 
     #[test]

@@ -474,7 +474,16 @@ export function dictationSocket(at: VoiceWhere): WebSocket {
 }
 
 export type RouterPrice = { prompt?: string; completion?: string; input_cache_read?: string }
-export type RouterModel = { id: string; name: string; pricing: RouterPrice; context: number | null; tools: boolean }
+export type RouterModel = {
+  id: string
+  name: string
+  pricing: RouterPrice
+  context: number | null
+  tools: boolean
+  /** The reasoning efforts OpenRouter lists for it, if any, and the one it uses unless told. */
+  efforts: string[]
+  default_effort: string | null
+}
 export type RouterAccount = {
   billing_error?: boolean
   balance: number | null

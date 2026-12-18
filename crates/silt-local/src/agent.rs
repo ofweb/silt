@@ -92,8 +92,10 @@ fn settings(models: &[Listed], current: &str, effort: Option<&str>) -> Vec<Sessi
             .filter(|effort| model.efforts.iter().any(|offered| offered == effort))
             .or(model.default_effort.as_deref())
             .unwrap_or(&model.efforts[0]);
+        let mut efforts: Vec<&String> = model.efforts.iter().collect();
+        efforts.sort_by_key(|effort| effort_rank(effort));
         let choices: Vec<_> =
-            model.efforts.iter().map(|effort| SessionConfigSelectOption::new(effort.clone(), effort_name(effort))).collect();
+            efforts.into_iter().map(|effort| SessionConfigSelectOption::new(effort.clone(), effort_name(effort))).collect();
         SessionConfigOption::select(EFFORT, "Reasoning", chosen.to_owned(), choices)
             .category(SessionConfigOptionCategory::ThoughtLevel)
     });
@@ -115,11 +117,22 @@ fn settings(models: &[Listed], current: &str, effort: Option<&str>) -> Vec<Sessi
 
 const EFFORT: &str = "reasoning";
 
+/// OpenRouter's efforts from the least reasoning to the most, the order the
+/// composer's steps show them in; one it doesn't know goes last.
+const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn effort_rank(effort: &str) -> usize {
+    EFFORTS.iter().position(|known| *known == effort).unwrap_or(EFFORTS.len())
+}
+
 fn effort_name(effort: &str) -> String {
     match effort {
         "none" => "Off".into(),
         "xhigh" => "Extra high".into(),
-        other => other[..1].to_uppercase() + &other[1..],
+        other => {
+            let mut chars = other.chars();
+            chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
     }
 }
 
@@ -743,6 +756,14 @@ mod tests {
         assert_eq!(effort_name("none"), "Off");
         assert_eq!(effort_name("xhigh"), "Extra high");
         assert_eq!(effort_name("max"), "Max");
+        assert_eq!(effort_name(""), "");
+        let order: Vec<String> = serde_json::to_value(&settings(&models, "r", None)[1]).unwrap()["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["value"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(order, ["none", "low", "high"], "from the least reasoning to the most");
     }
 
     #[test]

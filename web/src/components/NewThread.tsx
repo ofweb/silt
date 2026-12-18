@@ -38,6 +38,7 @@ import { store, stored } from '../stored'
 import { ago } from '../time'
 import { Button, Icon, Input, Kbd, Popover, Skeleton, Tabs, cx, toast } from '../ui'
 import { AgentSettings } from './AgentSettings'
+import { useRouterSettings } from '../useRouterSettings'
 import { AgentChip, PermissionChip } from './AgentPickers'
 import { SandboxChip } from './SandboxChip'
 import { ComputerChip } from './ComputerChip'
@@ -1076,10 +1077,13 @@ export function NewThread() {
   // As the agent last ran on this machine, kept by the daemon: its modes and its model, effort and the rest.
   const seen = agents.find((candidate) => candidate.id === agent)
   const modes = seen?.modes?.available
-  const settings = startSettings(seen?.settings ?? [], modes)
   const agentDefaults = workspace?.workspace.defaults.agents?.[agent]
-  const settingValue = (setting: AgentSetting) =>
-    startingValue(setting, chosenSettings[setting.id], agentDefaults?.settings?.[setting.id])
+  const { settings, value: settingValue } = useRouterSettings(
+    agent === ROUTER_AGENT,
+    workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined,
+    startSettings(seen?.settings ?? [], modes),
+    (setting: AgentSetting) => startingValue(setting, chosenSettings[setting.id], agentDefaults?.settings?.[setting.id]),
+  )
   // The preset is the one control for every agent; the agent starts in the mode that does what it says (ADR 0114).
   // One without an auto mode has Silt check its commands on Auto (ADR 0132).
   const refusedPreset = (id: Preset) => presetRefused(workspace, id, sandboxed)

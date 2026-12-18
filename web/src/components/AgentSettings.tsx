@@ -36,13 +36,32 @@ export function AgentSettings({
   if (nativeRouter && model) {
     if (!routerWorkspace || hosted() || onLan()) return <span>Choose a model on the daemon machine</span>
     return (
-      <OpenRouter
-        native
-        key={routerWorkspace}
-        workspace={routerWorkspace}
-        model={{ ...model, current: value(model) }}
-        onPick={(choice) => onSetting(model.id, choice)}
-      />
+      <>
+        <OpenRouter
+          native
+          key={routerWorkspace}
+          workspace={routerWorkspace}
+          model={{ ...model, current: value(model) }}
+          onPick={(choice) => onSetting(model.id, choice)}
+        />
+        {effort && (
+          <Popover
+            label="effort"
+            triggerLabel={effortName ? `effort: ${effortName}` : 'effort'}
+            triggerTitle={effortName && `${effortName} effort`}
+            triggerClassName={cx(GHOST_CHIP, 'aria-expanded:bg-surface-2')}
+            panelClassName="w-max min-w-56 max-w-[calc(100vw-1rem)] p-1"
+            trigger={
+              <span className="inline-flex items-center gap-1.5 text-fg-1">
+                {effortName ?? 'Effort'}
+                {bars && <span className="text-fg-2">{bars}</span>}
+              </span>
+            }
+          >
+            {() => <ModelAndEffort effort={effort} value={value} onSetting={(id, chosen) => onSetting(id, chosen)} />}
+          </Popover>
+        )}
+      </>
     )
   }
   if (!model && !effort) return null
