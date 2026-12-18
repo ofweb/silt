@@ -1,1 +1,0 @@
-- Scrolling up through a thread no longer jumps as images the agent showed, and other rows above, take their size.

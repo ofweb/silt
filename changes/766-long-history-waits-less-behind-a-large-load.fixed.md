@@ -1,1 +1,0 @@
-- A thread opened while a large project is still loading shows its history sooner: the history it asks for is read while the large load waits for its turn, instead of after it.

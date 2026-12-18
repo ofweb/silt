@@ -1,1 +1,0 @@
-- On Windows, an agent in a thread with [computer use](docs/guide/computer-use.md#on-windows) gets the computer tools when the workspace allows your desktop. No run got them before, so the desktop couldn't be asked for.

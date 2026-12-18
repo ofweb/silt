@@ -1,1 +1,0 @@
-- Updating from WSL builds the speech helper for Windows again. An update that fails partway now still restarts the daemon on the new `silt`, so agents keep starting.

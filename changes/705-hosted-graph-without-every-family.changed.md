@@ -1,1 +1,0 @@
-- The hosted app's history graph no longer reads every family it shows: the server's index keeps each family's turns, commits, forks, merge requests and merges as rows, and a page of the graph reads those ([ADR 0183](docs/adr/0183-the-server-holds-the-rooms-in-use.md)).

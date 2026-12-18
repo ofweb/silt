@@ -1,1 +1,0 @@
-- A plugin's manifest says its `kind`: `mcp-server`, whose tools every run in its workspaces gets, sandboxed or not, or `sandbox-extension`, the default, which only sandboxed runs get. Settings' plugins list carries each one's kind ([Writing a plugin](docs/guide/writing-plugins.md)).

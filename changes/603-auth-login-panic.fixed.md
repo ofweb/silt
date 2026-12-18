@@ -1,1 +1,0 @@
-- Fixed `silt auth login` panicking with "there is no reactor running" once the server had started the browser sign-in; the wait for the approval was built outside the async runtime.

@@ -1,1 +1,0 @@
-- All threads draws only the rows in view, so it opens at once with thousands of threads listed.

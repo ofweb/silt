@@ -1,1 +1,0 @@
-- A tool moving, copying or deleting thousands of files no longer stalls the daemon until all of them are recorded: the change is recorded a chunk at a time, and the app, `silt` commands and agents' updates are answered in between. Files moved are recorded as moves in batches, many times faster, even when the watcher reports the two halves apart.
