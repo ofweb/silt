@@ -31,8 +31,7 @@ pub(super) async fn settings(State(web): State<Web>) -> Result<HttpResponse, Fai
     let refs = References::load(&data).map_err(failure)?;
     let path = silt_os::program_path();
     let found = |name| silt_os::find_program(name, &path).is_some();
-    let view = json!({"refs":refs,"op":found("op"),"installed":silt_acp::registry::openma(&data).is_some(),
-        "installer":found("node")&&found("npm"),"legacy":data.join("openrouter-billing-key").exists()});
+    let view = json!({"refs":refs,"op":found("op"),"legacy":data.join("openrouter-billing-key").exists()});
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], Json(view)).into_response())
 }
 
@@ -48,53 +47,6 @@ pub(super) async fn check(State(web): State<Web>, Json(refs): Json<References>) 
     for reference in [refs.inference, refs.billing].iter().filter(|r| !r.is_empty()) {
         resolve(reference).await.map_err(failure)?;
     }
-    Ok(Json(true))
-}
-
-pub(super) async fn install(State(web): State<Web>) -> Result<Json<bool>, Failed> {
-    use std::process::Stdio;
-    local(&web)?;
-    let data = crate::paths::data_dir();
-    if crate::network::allowed(&data).offline {
-        return Err(failure("Turn off offline mode to install Pi."));
-    }
-    let agents = data.join("agents");
-    let dest = agents.join("openma-pi");
-    if dest.exists() {
-        return Err(failure("The Pi installation folder already exists. Check agents/openma-pi."));
-    }
-    let staging_error = |_| failure("Cannot prepare the Pi installation folder.");
-    std::fs::create_dir_all(&agents).map_err(staging_error)?;
-    let stage = tempfile::tempdir_in(&data).map_err(staging_error)?;
-    let prefix = stage.path().join("agents/openma-pi");
-    std::fs::create_dir_all(&prefix).map_err(staging_error)?;
-    let path = silt_os::program_path();
-    let npm = silt_os::find_program("npm", &path).ok_or_else(|| failure("Install Node.js and npm first."))?;
-    let mut command = tokio::process::Command::new(npm);
-    command
-        .current_dir(stage.path())
-        .env_clear()
-        .env("PATH", path)
-        .env("HOME", stage.path())
-        .args(["install", "--prefix"])
-        .arg(&prefix)
-        .args([
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--save-exact",
-            "@openma/pi-acp@0.1.9",
-            "@earendil-works/pi-coding-agent@1.5.2",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let status = tokio::time::timeout(std::time::Duration::from_secs(240), command.status()).await;
-    if !matches!(status,Ok(Ok(s)) if s.success()) || silt_acp::registry::openma(stage.path()).is_none() {
-        return Err(failure("Pi installation failed. Check Node.js, npm and access to the npm registry."));
-    }
-    std::fs::rename(prefix, dest).map_err(|_| failure("Cannot finish the Pi installation."))?;
     Ok(Json(true))
 }
 

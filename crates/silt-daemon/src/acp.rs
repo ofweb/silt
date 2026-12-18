@@ -631,8 +631,6 @@ pub(crate) fn agents_here(data_dir: &Path) -> Vec<AgentInfo> {
     agents
 }
 
-const OPENMA_FULL: &str = "Pi (OpenMA) requires Full access. It runs commands and edits without approval.";
-
 impl Core {
     /// Both built-in agents use the same modes. The remote picker loads
     /// its catalogue on demand, without looking at any local models.
@@ -718,16 +716,6 @@ impl Core {
         let mut seen = read_seen(&self.data_dir);
         let now = now_ms();
         let installed = agents_here(&self.data_dir);
-        // A newly connected vault can change Pi's model list immediately.
-        let changed = crate::openrouter::changed_ms(&self.data_dir);
-        if changed <= now {
-            if seen.get(registry::OPENMA).is_some_and(|s| s.seen_ms < changed) {
-                seen.remove(registry::OPENMA);
-            }
-            if self.asked.get(registry::OPENMA).is_some_and(|asked| *asked < changed) {
-                self.asked.remove(registry::OPENMA);
-            }
-        }
         // What each offers as last seen here, else as Silt knows it; one not asked lately is asked again, behind the answer.
         let asking = std::env::var_os("SILT_ASK_AGENTS").is_none_or(|value| value != "0");
         while self.probes.try_join_next().is_some() {}
@@ -890,9 +878,6 @@ impl Core {
         mut options: StartOptions,
     ) -> Result<StartPlan, CoreError> {
         let info = self.resolve_acp_agent(agent).ok_or_else(|| CoreError::Invalid(format!("no agent called {agent}")))?;
-        if info.id == registry::OPENMA && (options.preset != Some(Preset::FullAccess) || options.mode.is_some() || options.plan) {
-            return Err(CoreError::Invalid(OPENMA_FULL.into()));
-        }
         if options.prompt.as_ref().is_some_and(|prompt| prompt.trim().is_empty()) {
             return Err(CoreError::Invalid("the first prompt is empty".into()));
         }
@@ -949,7 +934,6 @@ impl Core {
             }
             crate::router_agent::selected(&options.settings)?;
         }
-        pi_reference(&self.data_dir, &info, reach.as_ref())?;
         if allowed != asked {
             options.preset = allowed;
         }
@@ -1356,11 +1340,6 @@ impl Core {
         let thread = self.find_thread(selector)?;
         if text.trim().is_empty() {
             return Err(CoreError::Invalid("there is nothing to send".into()));
-        }
-        if self.acp.get(&thread).is_some_and(|run| run.info.id == registry::OPENMA)
-            && (plan || self.capped_preset(thread, self.preset(thread)) != Preset::FullAccess)
-        {
-            return Err(CoreError::Invalid(OPENMA_FULL.into()));
         }
         // Under the Plan preset every new prompt plans first; a prompt to an
         // agent awaiting input answers its plan instead.
@@ -1909,9 +1888,6 @@ impl Core {
         self.check_thread_change(thread, |rules| rules.check_preset(preset))?;
         // With no agent running, a mode kept from before goes: the preset says which it starts in.
         let live = self.acp.get(&thread).is_some_and(|run| run.state.running());
-        if live && preset != Preset::FullAccess && self.acp[&thread].info.id == registry::OPENMA {
-            return Err(CoreError::Invalid(OPENMA_FULL.into()));
-        }
         self.keep_choice(thread, |record| {
             record.preset = preset.as_str().to_owned();
             if !live {
@@ -3306,30 +3282,6 @@ impl Drop for Aborting {
     }
 }
 
-fn pi_profile(data: &Path, thread: ThreadId, sandboxed: bool) -> PathBuf {
-    data.join("pi").join(if sandboxed { "sandbox" } else { "threads" }).join(thread.to_string())
-}
-
-fn pi_reference(data: &Path, info: &AgentInfo, reach: Option<&silt_workspace::Reach>) -> Result<Option<String>, CoreError> {
-    use silt_workspace::Network;
-    if info.id != registry::OPENMA {
-        return Ok(None);
-    }
-    let refs = crate::openrouter::References::load(data).map_err(|e| CoreError::Invalid(e.into()))?;
-    if refs.inference.is_empty() {
-        return Ok(None);
-    }
-    if registry::openma(data).as_ref() != Some(info) {
-        return Err(CoreError::Invalid("1Password requires the built-in Pi (OpenMA) adapter.".into()));
-    }
-    if !cfg!(unix) || !reach.is_some_and(|r| matches!(r.network, Network::Gateway | Network::Full)) {
-        return Err(CoreError::Invalid(
-            "To use Pi with 1Password, enable Silt’s sandbox with Gateway or Full network access.".into(),
-        ));
-    }
-    Ok(Some(refs.inference))
-}
-
 pub(crate) fn sandboxed(
     start: &mut Start,
     given: Vec<(String, String)>,
@@ -3337,7 +3289,6 @@ pub(crate) fn sandboxed(
     thread: ThreadId,
     data_dir: &Path,
     sandbox: &AcpSandbox,
-    router: Option<&secrecy::SecretString>,
 ) -> Result<Vec<tokio::task::JoinHandle<()>>, CoreError> {
     let key = silt_workspace::agent_key(&info.id);
     let agent = silt_agents::AGENTS.iter().copied().find(|agent| silt_workspace::agent_key(agent.id()) == key);
@@ -3353,7 +3304,6 @@ pub(crate) fn sandboxed(
         std::fs::create_dir_all(&everywhere)?;
         read_only.push(everywhere);
     }
-    let pi = (info.id == registry::OPENMA).then(|| pi_profile(data_dir, thread, true));
     let prepared = crate::sandbox::prepare_acp(
         &crate::sandbox::Run {
             data_dir,
@@ -3371,8 +3321,6 @@ pub(crate) fn sandboxed(
             gateway_credentials: sandbox.isolated.then(Vec::new),
             relayed: sandbox.relayed.clone(),
         },
-        pi.as_deref(),
-        router,
         (info.id == registry::ROUTER_AGENT).then(|| crate::router_agent::profile(data_dir, thread)).as_deref(),
     )?;
     let all = prepared.command(&start.program, &start.args);
@@ -3749,15 +3697,10 @@ async fn ask_agent(
     if let Err(error) = std::fs::create_dir_all(&cwd) {
         return (Probe::Failed(format!("could not make {}: {error}", cwd.display())), None);
     }
-    let mut probe_env: Vec<_> = registry::agent_environment(&info.id, data_dir).into_iter().chain(env).collect();
-    if info.id == registry::OPENMA && crate::openrouter::References::load(data_dir).is_ok_and(|r| !r.inference.is_empty()) {
-        probe_env.retain(|(name, _)| name != "OPENROUTER_API_KEY");
-        probe_env.push(("OPENROUTER_API_KEY".into(), "silt-placeholder".into()));
-    }
     let start = Start {
         program,
         args,
-        env: probe_env,
+        env: registry::agent_environment(&info.id, data_dir).into_iter().chain(env).collect(),
         cwd,
         mcp: None,
         computer: None,
@@ -4136,13 +4079,6 @@ pub(crate) fn spawn_agent(
         // The registry's and the workspace's variables are meant for the agent;
         // the rest come from the daemon's own environment.
         let mut given: Vec<(String, String)> = env.into_iter().chain(workspace_env).collect();
-        if info.id == registry::OPENMA {
-            // OpenMA saves model changes as defaults. Never share those settings
-            // with the probe, another thread or a differently confined run.
-            let profile = pi_profile(&data_dir, thread, sandbox.is_some());
-            given.retain(|(name, _)| name != "PI_CODING_AGENT_DIR" && name != "PI_ACP_SESSION_DIR");
-            given.push(("PI_CODING_AGENT_DIR".into(), profile.to_string_lossy().into_owned()));
-        }
         #[cfg(unix)]
         let _gateway = if info.id == registry::ROUTER_AGENT {
             let result = match sandbox.as_ref() {
@@ -4174,24 +4110,10 @@ pub(crate) fn spawn_agent(
         }
         // What answers the sandbox's relays, such as its gateway, for as
         // long as the agent runs.
-        let router = match pi_reference(&data_dir, &info, sandbox.as_ref().map(|s| &s.reach)) {
-            Ok(Some(reference)) => {
-                crate::openrouter::resolve(&reference).await.map(Some).map_err(|e| CoreError::Invalid(e.into()))
-            }
-            Ok(None) => Ok(None),
-            Err(e) => Err(e),
-        };
-        let router = match router {
-            Ok(key) => key,
-            Err(e) => {
-                let _ = events.send(Event::Acp { thread, run, event: AcpEvent::Started(Err(e.to_string())) });
-                return;
-            }
-        };
         let mut outside = Vec::new();
         if let Some(sandbox) = sandbox {
             start.env = inherited;
-            match sandboxed(&mut start, given, &info, thread, &data_dir, &sandbox, router.as_ref()) {
+            match sandboxed(&mut start, given, &info, thread, &data_dir, &sandbox) {
                 Ok(started) => outside = started,
                 Err(error) => {
                     let message = format!("couldn't start {} in Silt's sandbox: {error}", info.name);
@@ -4201,7 +4123,6 @@ pub(crate) fn spawn_agent(
                 }
             }
         }
-        drop(router);
         let _ended = Aborting(outside);
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let handle = silt_acp::start(start.for_agent(&info.id), sender);
@@ -4652,68 +4573,6 @@ mod tests {
         let core = Core::load(store, ActorId(1), data.path(), events).await.expect("loads");
         assert_eq!(core.agent_state(thread), Some(AgentState::Stopped));
         assert_eq!(core.store.agent_runs().await.expect("reads")[&thread].state, "stopped");
-    }
-
-    #[test]
-    fn openrouter_vault_requires_the_builtin_adapter_and_gateway() {
-        use silt_workspace::{Network, Reach};
-        let data = tempfile::tempdir().unwrap();
-        let modules = data.path().join("agents/openma-pi/node_modules");
-        for file in ["@openma/pi-acp/dist/bin.js", "@earendil-works/pi-coding-agent/package.json"] {
-            let path = modules.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "").unwrap();
-        }
-        let mut info = registry::openma(data.path()).unwrap();
-        let inference = "op://Private/OpenRouter/key";
-        let mut refs =
-            crate::openrouter::References { inference: String::new(), billing: "op://Private/OpenRouter/billing".into() };
-        refs.save(data.path()).unwrap();
-        assert!(pi_reference(data.path(), &info, None).unwrap().is_none());
-        refs.inference = inference.into();
-        refs.save(data.path()).unwrap();
-        assert!(pi_reference(data.path(), &info, None).is_err());
-        for network in Network::ALL {
-            let reach = Reach { network, ..Default::default() };
-            let key = pi_reference(data.path(), &info, Some(&reach));
-            if cfg!(unix) && matches!(network, Network::Gateway | Network::Full) {
-                assert_eq!(key.unwrap().as_deref(), Some(inference));
-            } else {
-                assert!(key.is_err());
-            }
-        }
-        info.distribution = Default::default();
-        assert!(pi_reference(data.path(), &info, Some(&Reach::default())).is_err());
-    }
-
-    #[tokio::test]
-    async fn openma_requires_full_access_even_for_chats_and_plan_requests() {
-        let data = tempfile::tempdir().unwrap();
-        std::fs::write(data.path().join("agents.json"), r#"[{"id":"openma-pi","command":"unused"}]"#).unwrap();
-        let store = Store::open(data.path()).await.unwrap();
-        let (events, _inbox) = mpsc::unbounded_channel();
-        let mut core = Core::load(store, ActorId(1), data.path(), events).await.unwrap();
-        for preset in [
-            None,
-            Some(Preset::Plan),
-            Some(Preset::Auto),
-            Some(Preset::AskBeforeCommands),
-            Some(Preset::AskForEverything),
-            Some(Preset::FullAccess),
-        ] {
-            let options = StartOptions { chat: true, preset, plan: preset == Some(Preset::FullAccess), ..Default::default() };
-            let err = core.acp_start_plan(None, None, registry::OPENMA, options).err().unwrap();
-            assert!(err.to_string().contains("requires Full access"));
-        }
-        let full = StartOptions { chat: true, preset: Some(Preset::FullAccess), ..Default::default() };
-        assert!(core.acp_start_plan(None, None, registry::OPENMA, full).is_ok());
-        let mut spaces = core.workspaces();
-        spaces.workspaces[0].policy.max_preset = Some(Preset::AskBeforeCommands);
-        core.set_workspaces(spaces).unwrap();
-        let full = StartOptions { chat: true, preset: Some(Preset::FullAccess), ..Default::default() };
-        assert!(core.acp_start_plan(None, None, registry::OPENMA, full).is_err());
-        assert_ne!(pi_profile(data.path(), ThreadId(1), false), pi_profile(data.path(), ThreadId(2), false));
-        assert_ne!(pi_profile(data.path(), ThreadId(1), false), pi_profile(data.path(), ThreadId(1), true));
     }
 
     #[tokio::test]

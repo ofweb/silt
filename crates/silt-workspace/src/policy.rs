@@ -43,7 +43,7 @@ impl fmt::Display for AgentKey {
 
 /// The agents rules know by name, each with its CLI's and its ACP
 /// adapter's ids, and how people call it.
-pub const KNOWN_AGENTS: [(&str, &[&str], &str); 10] = [
+pub const KNOWN_AGENTS: [(&str, &[&str], &str); 9] = [
     ("claude", &["claude-code", "claude-acp"], "Claude Code"),
     ("codex", &["codex", "codex-acp"], "Codex"),
     ("qudiks", &["qudiks", "qudiks-acp"], "Qudiks"),
@@ -51,7 +51,6 @@ pub const KNOWN_AGENTS: [(&str, &[&str], &str); 10] = [
     ("gemini", &["gemini-cli", "gemini"], "Gemini CLI"),
     ("agy", &["antigravity-cli", "antigravity-acp"], "Antigravity"),
     ("opencode", &["opencode", "opencode-v2"], "OpenCode"),
-    ("openma-pi", &["openma-pi"], "Pi (OpenMA)"),
     ("silt-openrouter", &["silt-openrouter"], "Silt (OpenRouter)"),
     ("local", &["local"], "Silt on a local model"),
 ];

@@ -25,14 +25,6 @@ fn valid(reference: &str) -> bool {
         && path.split('/').all(|p| !matches!(p, "" | "." | "..") && p.trim() == p)
 }
 
-pub(crate) fn changed_ms(data: &Path) -> i64 {
-    std::fs::metadata(data.join(FILE))
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 impl References {
     pub fn validate(&self) -> Result<(), &'static str> {
         if [&self.inference, &self.billing].iter().any(|r| !r.is_empty() && !valid(r)) {

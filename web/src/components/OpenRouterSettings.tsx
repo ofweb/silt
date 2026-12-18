@@ -32,7 +32,7 @@ export function OpenRouterSettings() {
   const refs = draft ?? state.refs
   const invalid = !valid(refs.inference) || !valid(refs.billing)
   const active = !!busy
-  async function run(action: 'Save' | 'Check' | 'Disconnect' | 'Install') {
+  async function run(action: 'Save' | 'Check' | 'Disconnect') {
     setBusy(action)
     fail('')
     say('')
@@ -42,18 +42,13 @@ export function OpenRouterSettings() {
         say('1Password returned a key for each reference. Open the composer to check usage and credits.')
         return
       }
-      if (action === 'Install') {
-        await api.installPi()
-        say('Pi installed. Choose Pi (OpenMA) in a new thread.')
-      } else {
-        await api.saveRouter(action === 'Disconnect' ? empty : refs)
-        edit(undefined)
-        say(
-          action === 'Disconnect'
-            ? 'References removed. Existing runs keep their access.'
-            : 'References saved. Start a new run to use them.',
-        )
-      }
+      await api.saveRouter(action === 'Disconnect' ? empty : refs)
+      edit(undefined)
+      say(
+        action === 'Disconnect'
+          ? 'References removed. Existing runs keep their access.'
+          : 'References saved. Start a new run to use them.',
+      )
       await Promise.all([
         queries.invalidateQueries({ queryKey: ['openrouter'] }),
         queries.invalidateQueries({ queryKey: keys.agents }),
@@ -102,7 +97,7 @@ export function OpenRouterSettings() {
           the same account.
         </p>
         <p>
-          The inference reference takes priority over OPENROUTER_API_KEY for Silt (OpenRouter), Pi and the account view. Leave it
+          The inference reference takes priority over OPENROUTER_API_KEY for Silt (OpenRouter) and the account view. Leave it
           blank to use the environment.
         </p>
         {invalid && <p role="alert">Enter an op://vault/item/field reference. Never paste a key here.</p>}
@@ -131,23 +126,6 @@ export function OpenRouterSettings() {
           Choose Silt (OpenRouter) in a new thread or chat, then pick a model with tool support. Silt runs its built-in agent in
           the sandbox and sends prompts and tool results to OpenRouter. Requires Gateway or Full network access on Linux or macOS.
         </p>
-      </section>
-      <section className="flex flex-col items-start gap-3">
-        <h3 className="font-medium text-fg-1">Pi (OpenMA)</h3>
-        <p>
-          Pi requires Full access and can edit files and run commands without approval. To use 1Password, enable Silt’s sandbox
-          with Gateway or Full network access.
-        </p>
-        {state.installed ? (
-          <p>Pi SDK and OpenMA installed</p>
-        ) : (
-          <>
-            <p>Requires Node.js 22.19 or newer and npm. Downloads Pi SDK 1.5.2 and OpenMA 0.1.9 from npm.</p>
-            <Button disabled={active || !state.installer} onClick={() => void run('Install')}>
-              {busy === 'Install' ? 'Installing…' : 'Install Pi and OpenMA'}
-            </Button>
-          </>
-        )}
       </section>
     </div>
   )

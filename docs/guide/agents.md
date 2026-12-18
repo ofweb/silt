@@ -181,7 +181,7 @@ same account. Silt uses the billing key only for the balance.
 Choose **Check 1Password** to check that the CLI can read the fields.
 Choose **Save references**, then open **OpenRouter** in the composer to
 check usage and credits. Key spend includes other clients using the same
-key. Opening the account view or starting either agent may prompt you to unlock
+key. Opening the account view or starting Silt (OpenRouter) may prompt you to unlock
 1Password. Model discovery alone leaves the vault closed.
 
 Silt saves references in `openrouter.json` in its data folder. Remove any
@@ -189,7 +189,7 @@ old `openrouter-billing-key` file once you have moved the key to your vault.
 Silt ignores that file. **Disconnect** removes both references. Stop
 existing runs to end their access.
 
-The inference reference applies to Silt (OpenRouter), Pi and the account view. With the
+The inference reference applies to Silt (OpenRouter) and the account view. With the
 reference blank, Silt checks `OPENROUTER_API_KEY` in the workspace, then
 in the daemon environment. OpenCode still uses its own sign-in or the
 environment. Restart the daemon after changing its environment.
@@ -198,25 +198,3 @@ Settings › Network controls catalogue access through **Model prices** and
 account access through **Plan usage**. The browser is unavailable in Local
 only workspaces and on paired phones.
 
-### Pi with OpenMA
-
-Pi (OpenMA) runs commands and edits files without asking. It requires
-**Full access**. Choose it only for work you trust. Silt's sandbox and
-workspace limits still apply. If the workspace forbids Full access, choose
-another agent.
-
-With Node.js 22.19 or newer and npm on the daemon’s path, open
-**Settings › OpenRouter** and choose **Install Pi and OpenMA**.
-Silt installs the two packages together in its data folder.
-
-For 1Password, enable Silt’s sandbox on Linux or macOS with **Gateway**
-or **Full** network access. Silt’s gateway adds the inference key to
-OpenRouter requests. Pi receives a placeholder. Choose
-**Pi (OpenMA)** in a new thread or chat. Pick **Choose permissions**,
-then **Full access**, and select a model under **OpenRouter**. The
-registry's **pi ACP** is a separate adapter.
-
-Silt keeps Pi's settings and sessions under `pi` in its data directory.
-Each thread gets its own profile. Changing the model leaves other threads
-and your personal Pi settings alone. Switching the sandbox on or off
-switches profiles too.

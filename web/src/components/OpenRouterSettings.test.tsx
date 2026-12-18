@@ -12,8 +12,6 @@ afterEach(() => {
 async function setup(inference = '') {
   vi.spyOn(api, 'routerSetup').mockResolvedValue({
     refs: { inference, billing: '' },
-    installed: false,
-    installer: true,
     legacy: true,
     op: true,
   })
@@ -46,13 +44,10 @@ test('rejects pasted keys and only checks 1Password on request', async () => {
   expect(save).toHaveBeenCalledWith({ inference, billing: '' })
 })
 
-test('disconnect clears both references and installation failures are visible', async () => {
+test('disconnect clears both references', async () => {
   const save = vi.spyOn(api, 'saveRouter').mockResolvedValue(true)
-  vi.spyOn(api, 'installPi').mockRejectedValue(new Error('Offline'))
   await setup('op://Private/OpenRouter/key')
   fireEvent.click(screen.getByText('Disconnect'))
   await screen.findByText(/References removed/)
   expect(save).toHaveBeenCalledWith({ inference: '', billing: '' })
-  fireEvent.click(await screen.findByText('Install Pi and OpenMA'))
-  await screen.findByText('Offline')
 })

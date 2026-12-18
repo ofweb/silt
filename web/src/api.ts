@@ -485,12 +485,11 @@ export type RouterAccount = {
   remaining: number | null
 }
 export type RouterRefs = { inference: string; billing: string }
-export type RouterSetup = { refs: RouterRefs; op: boolean; installed: boolean; installer: boolean; legacy: boolean }
+export type RouterSetup = { refs: RouterRefs; op: boolean; legacy: boolean }
 export const api = {
   routerSetup: () => request<RouterSetup>('GET', '/api/openrouter/settings'),
   saveRouter: (refs: RouterRefs) => request<boolean>('PUT', '/api/openrouter/settings', refs),
   checkRouter: (refs: RouterRefs) => request<boolean>('POST', '/api/openrouter/check', refs),
-  installPi: () => request<boolean>('POST', '/api/openrouter/install'),
   routerModels: (workspace: string) => request<RouterModel[]>('GET', '/api/openrouter?' + new URLSearchParams({ workspace })),
   routerProviders: (workspace: string, model: string) =>
     request<{ name: string; pricing: RouterPrice }[]>('GET', '/api/openrouter?' + new URLSearchParams({ workspace, model })),

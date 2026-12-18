@@ -284,9 +284,6 @@ impl Core {
 
     /// Whether the workspace lets `info`'s agent run, and so judge.
     fn judge_allowed(&self, workspace: &silt_workspace::Workspace, info: &AgentInfo) -> bool {
-        if info.id == registry::OPENMA {
-            return false;
-        }
         let custom = registry::custom(&self.data_dir).iter().any(|own| own.id == info.id);
         let choice = if custom {
             silt_workspace::AgentChoice::Custom { name: info.name.clone() }
@@ -604,7 +601,7 @@ async fn judge(thread: ThreadId, data_dir: &Path, judge: JudgeStart) -> Result<V
     if let Some(sandbox) = &sandbox {
         std::fs::create_dir_all(&sandbox.scratch).map_err(|error| error.to_string())?;
         start.env = inherited;
-        outside = crate::acp::sandboxed(&mut start, given, &info, thread, data_dir, sandbox, None)
+        outside = crate::acp::sandboxed(&mut start, given, &info, thread, data_dir, sandbox)
             .map_err(|error| format!("{} couldn't start in Silt's sandbox: {error}", info.name))?;
     }
     let _ended = Aborting(outside);

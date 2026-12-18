@@ -12,7 +12,6 @@ export const KNOWN_AGENTS: { key: string; ids: string[]; name: string }[] = [
   { key: 'gemini', ids: ['gemini-cli', 'gemini'], name: 'Gemini CLI' },
   { key: 'agy', ids: ['antigravity-cli', 'antigravity-acp'], name: 'Antigravity' },
   { key: 'opencode', ids: ['opencode', 'opencode-v2'], name: 'OpenCode' },
-  { key: 'openma-pi', ids: ['openma-pi'], name: 'Pi (OpenMA)' },
   { key: 'silt-openrouter', ids: ['silt-openrouter'], name: 'Silt (OpenRouter)' },
   { key: 'local', ids: ['local'], name: 'Silt on a local model' },
 ]
@@ -177,10 +176,3 @@ export function enginesText(engines: DictationEngine[] | null): string {
 }
 
 export const ROUTER_AGENT = 'silt-openrouter'
-export const OPENMA = 'openma-pi'
-export const OPENMA_NOTICE = 'Pi runs commands and edits files without asking. Choose Full access to start.'
-
-export function agentPresetRefused(agent: string, view: WorkspaceView | undefined, preset: Preset, sandboxed?: boolean) {
-  if (agent === OPENMA && preset !== 'full_access') return OPENMA_NOTICE
-  return presetRefused(view, preset, sandboxed)
-}

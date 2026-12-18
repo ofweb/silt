@@ -333,7 +333,6 @@ fn api_routes() -> Router<Web> {
         .route("/api/openrouter", get(openrouter::read))
         .route("/api/openrouter/settings", get(openrouter::settings).put(openrouter::save))
         .route("/api/openrouter/check", post(openrouter::check))
-        .route("/api/openrouter/install", post(openrouter::install))
         .route("/api/usage", get(usage_overview))
         .route("/api/threads/{id}/usage", get(thread_usage))
         .route("/api/usage/prices", get(usage_prices).put(set_usage_prices))

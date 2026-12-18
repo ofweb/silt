@@ -226,15 +226,10 @@ impl Run<'_> {
 
 /// Writes the run's plan and works out how to start it sandboxed.
 pub fn prepare(run: &Run<'_>) -> Result<Sandboxed, CoreError> {
-    prepare_acp(run, None, None, None)
+    prepare_acp(run, None)
 }
 
-pub(crate) fn prepare_acp(
-    run: &Run<'_>,
-    pi_profile: Option<&Path>,
-    router: Option<&secrecy::SecretString>,
-    router_profile: Option<&Path>,
-) -> Result<Sandboxed, CoreError> {
+pub(crate) fn prepare_acp(run: &Run<'_>, router_profile: Option<&Path>) -> Result<Sandboxed, CoreError> {
     let lookup = |name: &str| {
         run.given.iter().rev().chain(run.env.iter().rev()).find(|(key, _)| key == name).map(|(_, value)| value.clone())
     };
@@ -276,7 +271,7 @@ pub(crate) fn prepare_acp(
         extra: run.reach.paths.iter().map(|(path, writable)| extra_dir(path, *writable, home.as_deref())).collect(),
         handed: Vec::new(),
     };
-    if let Some(profile) = pi_profile.or(router_profile) {
+    if let Some(profile) = router_profile {
         paths.agent_homes.push(profile.to_owned());
     }
     paths.extra.extend(member_dirs(run.checkout, home.as_deref()));
@@ -357,15 +352,6 @@ pub(crate) fn prepare_acp(
         }
         plan.sockets.push(socket);
     }
-    if pi_profile.is_some() {
-        // The data directory is hidden after general read-only paths. Expose
-        // just the adapter and its SDK again, never the rest of Silt's data.
-        plan.mounts.push(silt_workspace::Mount {
-            kind: silt_workspace::MountKind::ReadOnly,
-            path: run.data_dir.join("agents/openma-pi/node_modules"),
-            source: None,
-        });
-    }
     refused.extend(plan.handed_refused.iter().cloned());
     // What plugins keep for the thread and show its agents, read-only, at
     // `/silt/<plugin>`, such as GitHub's mirrors (ADR 0104). Seatbelt can't
@@ -385,7 +371,7 @@ pub(crate) fn prepare_acp(
             });
         }
     }
-    let Relays { outside, env: mut extra_env, mut missing } = relays(run, &mut plan, pi_profile.is_some(), router)?;
+    let Relays { outside, env: mut extra_env, mut missing } = relays(run, &mut plan)?;
     missing.extend(handed_missing);
     extra_env.extend(devices(run, &mut plan));
     if let Some(own) = &own_config {
@@ -417,9 +403,6 @@ pub(crate) fn prepare_acp(
         .cloned()
         .collect();
     env.extend(run.given.iter().cloned());
-    if pi_profile.is_some() {
-        env.retain(|(name, _)| name != "OPENROUTER_API_KEY");
-    }
     env.retain(|(name, _)| name != "SILT_RUN_SOCKET" && name != "SILT_RUN_TOKEN");
     if let Some(socket) = &paths.run_socket {
         env.push(("SILT_RUN_SOCKET".into(), socket.to_string_lossy().into_owned()));
@@ -557,12 +540,7 @@ struct Relays {
 /// The relays the run's rules give it: to the gateway, and to the ports its
 /// workspace hands it.
 #[cfg(unix)]
-fn relays(
-    run: &Run<'_>,
-    plan: &mut silt_workspace::SandboxPlan,
-    pi: bool,
-    router: Option<&secrecy::SecretString>,
-) -> Result<Relays, CoreError> {
+fn relays(run: &Run<'_>, plan: &mut silt_workspace::SandboxPlan) -> Result<Relays, CoreError> {
     let mut relays = Relays::default();
     // Where GitHub's plugin is on, GitHub is reached through it alone.
     let github = crate::plugins::wasm::github_on(run.data_dir, run.workspace);
@@ -580,13 +558,7 @@ fn relays(
             run.given.iter().rev().chain(run.env.iter().rev()).find(|(key, _)| key == name).map(|(_, value)| value.clone())
         };
         let stored = keyring_keys(run.agent, &set);
-        let (model_credentials, model_placeholders) = model_keys(run.agent, pi, &|name| {
-            if name == "OPENROUTER_API_KEY"
-                && let Some(secret) = router
-            {
-                use secrecy::ExposeSecret;
-                return Some(secret.expose_secret().to_owned());
-            }
+        let (model_credentials, model_placeholders) = model_keys(run.agent, &|name| {
             set(name).or_else(|| stored.iter().find(|(variable, _)| *variable == name).map(|(_, key)| key.clone()))
         });
         credentials.extend(model_credentials);
@@ -606,9 +578,6 @@ fn relays(
             && let Some(agent) = run.agent
         {
             hosts.extend(agent.model_hosts().iter().map(|host| (*host).to_owned()));
-        }
-        if pi && !hosts.is_empty() {
-            hosts.push(silt_agents::OPENROUTER.host.to_owned());
         }
         let proxy_token = run.seatbelt().then(|| format!("{:032x}", uuid::Uuid::new_v4().as_u128()));
         let rules = silt_gateway::Rules {
@@ -660,12 +629,7 @@ fn relays(
 }
 
 #[cfg(not(unix))]
-fn relays(
-    _run: &Run<'_>,
-    _plan: &mut silt_workspace::SandboxPlan,
-    _pi: bool,
-    _router: Option<&secrecy::SecretString>,
-) -> Result<Relays, CoreError> {
+fn relays(_run: &Run<'_>, _plan: &mut silt_workspace::SandboxPlan) -> Result<Relays, CoreError> {
     Ok(Relays::default())
 }
 
@@ -674,14 +638,11 @@ fn relays(
 #[cfg(unix)]
 fn model_keys(
     agent: Option<&dyn silt_agents::Agent>,
-    pi: bool,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> (Vec<silt_gateway::Credential>, Vec<(String, String)>) {
     let mut credentials = Vec::new();
     let mut placeholders = Vec::new();
-    for api in
-        agent.map(|agent| agent.model_apis()).unwrap_or_default().iter().copied().chain(pi.then_some(silt_agents::OPENROUTER))
-    {
+    for api in agent.map(|agent| agent.model_apis()).unwrap_or_default() {
         let Some(key) = lookup(api.variable).filter(|key| !is_placeholder(agent, key)) else { continue };
         let value = if api.scheme.is_empty() { key } else { format!("{} {key}", api.scheme) };
         credentials.push(silt_gateway::Credential {
@@ -1407,19 +1368,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn openma_only_gets_a_placeholder_for_openrouter() {
-        let (credentials, env) = model_keys(None, true, &|_| Some("test-key".into()));
-        assert_eq!(credentials.len(), 1);
-        assert_eq!(credentials[0].host, "openrouter.ai");
-        assert_eq!(env, [("OPENROUTER_API_KEY".into(), PLACEHOLDER.into())]);
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn copilot_s_token_goes_to_its_models_and_its_account_lookup_alone() {
         let copilot: &dyn silt_agents::Agent = &silt_agents::copilot::Copilot;
         let (credentials, placeholders) =
-            model_keys(Some(copilot), false, &|name| (name == "COPILOT_GITHUB_TOKEN").then(|| "gho_real".to_owned()));
+            model_keys(Some(copilot), &|name| (name == "COPILOT_GITHUB_TOKEN").then(|| "gho_real".to_owned()));
         let github: Vec<&str> =
             credentials.iter().filter(|credential| credential.host == "api.github.com").map(|c| c.path.as_str()).collect();
         assert_eq!(github, ["/copilot_internal/", "/copilot/mcp_registry"], "never the rest of GitHub's API");
@@ -1428,7 +1380,7 @@ mod tests {
         let placeholder = copilot.key_placeholder().expect("Copilot's own");
         assert!(placeholder.starts_with("gho_"), "Copilot ignores a token of another form");
         assert!(placeholders.iter().all(|(name, value)| name == "COPILOT_GITHUB_TOKEN" && value == placeholder));
-        let (again, _) = model_keys(Some(copilot), false, &|_| Some(placeholder.to_owned()));
+        let (again, _) = model_keys(Some(copilot), &|_| Some(placeholder.to_owned()));
         assert!(again.is_empty(), "a placeholder is no key");
     }
 
