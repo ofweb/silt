@@ -265,6 +265,7 @@ export function NewChat() {
                   }
                 />
                 <AgentSettings
+                  routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
                   settings={settings}
                   value={settingValue}
                   onSetting={(id, value) => setChosenSettings({ ...chosenSettings, [id]: value })}

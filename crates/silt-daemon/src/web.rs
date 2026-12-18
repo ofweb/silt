@@ -2,6 +2,8 @@
 //! 127.0.0.1, guarded by a per-start token and a `Host` check. Every API
 //! call becomes a socket [`Request`], so the UI and the CLI share one path.
 
+mod openrouter;
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -328,6 +330,7 @@ fn api_routes() -> Router<Web> {
         .route("/api/agents", get(agents))
         .route("/api/agents/start", post(agent_start).layer(DefaultBodyLimit::max(PROMPT_BODY_BYTES)))
         .route("/api/agents/{agent}/usage", get(agent_usage))
+        .route("/api/openrouter", get(openrouter::read))
         .route("/api/usage", get(usage_overview))
         .route("/api/threads/{id}/usage", get(thread_usage))
         .route("/api/usage/prices", get(usage_prices).put(set_usage_prices))

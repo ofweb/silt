@@ -379,6 +379,7 @@ pub fn agent_environment(agent_id: &str, data_dir: &Path) -> Vec<(String, String
                 || (cfg!(windows) && named(&WINDOWS, name))
                 || name.starts_with("LC_")
                 || named(&SHARED, name)
+                || (agent_id == "opencode" && name == "OPENROUTER_API_KEY")
                 || name.starts_with("XDG_")
                 || vendor.iter().any(|prefix| name.starts_with(prefix))
                 || listed.contains(name)

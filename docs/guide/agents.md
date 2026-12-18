@@ -133,3 +133,30 @@ Files follow git: what you would commit is synced as it is, so keep secrets out 
 The replacements name the secret by a short hash (`[REDACTED:<id>]`), keyed with a key that never leaves the machine, so nobody can test a guess against it. They stay in place everywhere, including on your own machines. A machine keeps redacting a secret it has redacted once, even after it leaves the environment.
 
 [Data protection](data-protection.md) covers the rest of what Silt keeps and sends.
+
+## OpenRouter
+
+In a local composer, pick an agent, then open **OpenRouter** beside the
+model picker. Search by name or model ID. Select a model to compare provider
+prices in US dollars per million tokens. A dash means the price is unknown.
+The agent controls routing. Prices can vary between providers.
+
+**Only models offered by this agent** filters the list to OpenRouter models
+the agent advertises. **Use model** applies that exact choice through the
+agent's model picker. If the agent has no matching choice, you can still
+browse prices. Try OpenCode with an OpenRouter key.
+
+Start the daemon with `OPENROUTER_API_KEY` in its environment. OpenCode
+receives this variable. Restart the daemon after changing it. A workspace
+value takes precedence for that workspace's account view and agent runs.
+Key spend includes other clients using the same key.
+
+If the key cannot read the account balance, you can save an optional
+OpenRouter management key in `$SILT_HOME/openrouter-billing-key`. Keep the
+file private to your user. Choose **Billing → Read Only** and check that
+both keys belong to the same account. Silt uses this file only to read
+credits. Remove it to disconnect billing access, then select **Refresh**.
+
+Settings › Network controls catalogue access through **Model prices** and
+account access through **Plan usage**. The browser is unavailable in Local
+only workspaces and on paired phones.

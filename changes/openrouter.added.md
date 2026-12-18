@@ -1,0 +1,1 @@
+- Browse OpenRouter models and compare provider prices in the composer. Pick a model the current agent offers and check key usage and available credits.

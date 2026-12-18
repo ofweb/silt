@@ -1147,10 +1147,15 @@ export function AgentDock({
       )}
       {!live && !elsewhere && hosted() && <ContinueOn thread={thread} act={act} />}
       {live ? (
-        <AgentSettings settings={status.settings} onSetting={(id, value) => act(api.setSetting(thread, id, value))} />
+        <AgentSettings
+          routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
+          settings={status.settings}
+          onSetting={(id, value) => act(api.setSetting(thread, id, value))}
+        />
       ) : (
         startable && (
           <AgentSettings
+            routerWorkspace={workspace && !workspace.effective.local_only ? workspace.workspace.id : undefined}
             settings={seenSettings}
             value={startValue}
             onSetting={(id, value) => setChosenSettings({ ...chosenSettings, [id]: value })}

@@ -1,3 +1,5 @@
+import { OpenRouter } from './OpenRouter'
+import { hosted, onLan } from '../served'
 import type { AgentSetting } from '../api'
 import { effortLevel, isContext, isEffort, isModel } from '../agentSettings'
 import { Icon, Popover, cx } from '../ui'
@@ -10,10 +12,12 @@ import { GHOST_CHIP } from './ChipSelect'
  * permissions menu moves the agent between them (ADR 0118).
  */
 export function AgentSettings({
+  routerWorkspace,
   settings,
   value = (setting) => setting.current,
   onSetting,
 }: {
+  routerWorkspace?: string
   settings: AgentSetting[]
   /** What a setting shows as chosen, where the composer keeps its own choice. */
   value?: (setting: AgentSetting) => string
@@ -29,33 +33,43 @@ export function AgentSettings({
   const named = [modelName, effortName && `${effortName} effort`].filter(Boolean).join(' · ')
   if (!model && !effort) return null
   return (
-    <Popover
-      label="model and effort"
-      triggerLabel={named ? `model and effort: ${named}` : 'model and effort'}
-      triggerTitle={named}
-      triggerClassName={cx(GHOST_CHIP, 'aria-expanded:bg-surface-2')}
-      // As wide as the effort steps need, so every step's name fits on one row.
-      panelClassName="w-max min-w-72 max-w-[calc(100vw-1rem)] p-1"
-      trigger={
-        <span className="inline-flex items-center gap-1.5 text-fg-1">
-          {modelName ?? 'Effort'}
-          {bars && <span className="text-fg-2">{bars}</span>}
-        </span>
-      }
-    >
-      {(close) => (
-        <ModelAndEffort
+    <>
+      <Popover
+        label="model and effort"
+        triggerLabel={named ? `model and effort: ${named}` : 'model and effort'}
+        triggerTitle={named}
+        triggerClassName={cx(GHOST_CHIP, 'aria-expanded:bg-surface-2')}
+        // As wide as the effort steps need, so every step's name fits on one row.
+        panelClassName="w-max min-w-72 max-w-[calc(100vw-1rem)] p-1"
+        trigger={
+          <span className="inline-flex items-center gap-1.5 text-fg-1">
+            {modelName ?? 'Effort'}
+            {bars && <span className="text-fg-2">{bars}</span>}
+          </span>
+        }
+      >
+        {(close) => (
+          <ModelAndEffort
+            model={model}
+            effort={effort}
+            context={context}
+            value={value}
+            onSetting={(id, chosen, done) => {
+              onSetting(id, chosen)
+              if (done) close()
+            }}
+          />
+        )}
+      </Popover>
+      {routerWorkspace && model && !hosted() && !onLan() && (
+        <OpenRouter
+          key={routerWorkspace}
+          workspace={routerWorkspace}
           model={model}
-          effort={effort}
-          context={context}
-          value={value}
-          onSetting={(id, chosen, done) => {
-            onSetting(id, chosen)
-            if (done) close()
-          }}
+          onPick={(choice) => onSetting(model.id, choice)}
         />
       )}
-    </Popover>
+    </>
   )
 }
 

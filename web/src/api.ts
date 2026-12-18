@@ -473,7 +473,22 @@ export function dictationSocket(at: VoiceWhere): WebSocket {
   return new WebSocket(`${scheme}://${window.location.host}${apiUrl('/api/voice/dictate')}?${params.toString()}`)
 }
 
+export type RouterPrice = { prompt?: string; completion?: string; input_cache_read?: string }
+export type RouterModel = { id: string; name: string; pricing: RouterPrice; context: number | null; tools: boolean }
+export type RouterAccount = {
+  balance: number | null
+  management: boolean
+  daily: number | null
+  weekly: number | null
+  monthly: number | null
+  remaining: number | null
+}
 export const api = {
+  routerModels: (workspace: string) => request<RouterModel[]>('GET', '/api/openrouter?' + new URLSearchParams({ workspace })),
+  routerProviders: (workspace: string, model: string) =>
+    request<{ name: string; pricing: RouterPrice }[]>('GET', '/api/openrouter?' + new URLSearchParams({ workspace, model })),
+  routerAccount: (workspace: string) =>
+    request<RouterAccount | null>('GET', '/api/openrouter?' + new URLSearchParams({ workspace, account: 'true' })),
   voiceStatus: (at: VoiceWhere) => request<VoiceStatus>('GET', `/api/voice${whereQuery(at)}`),
   voiceModel: (at: VoiceWhere) => request<VoiceStatus>('POST', `/api/voice/model${whereQuery(at)}`),
   /** A take through ElevenLabs Scribe: the URL to open, with a token that works once (ADR 0168). */
