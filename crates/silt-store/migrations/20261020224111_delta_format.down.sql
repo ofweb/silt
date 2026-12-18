@@ -1,1 +1,0 @@
-ALTER TABLE deltas DROP COLUMN format;

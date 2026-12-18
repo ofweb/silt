@@ -1,1 +1,0 @@
-- The hosted app reads a thread's comments, and the bundle a thread opens with, without working out the thread's whole history again at each read.

@@ -1,1 +1,0 @@
-- The model chip under the composer stays the same when the pane is narrow or on a phone, rather than becoming a wider settings chip with the older model and effort menus.

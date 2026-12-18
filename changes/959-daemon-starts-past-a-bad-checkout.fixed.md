@@ -1,1 +1,0 @@
-- The daemon no longer fails to start when a checkout it recorded is in a folder that isn't in git anymore, such as an older Deep Research run's empty worker folders. It logs a warning and passes over that checkout.

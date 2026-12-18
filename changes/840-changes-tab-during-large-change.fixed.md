@@ -1,1 +1,0 @@
-- A thread's Changes tab left open no longer slows recording a large change or a new thread's first scan: its counts aren't worked out again for each part recorded, and it says it's counting until the whole of it is in.

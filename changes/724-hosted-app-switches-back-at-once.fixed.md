@@ -1,1 +1,0 @@
-- On the hosted app, switching back to one of the last few threads you left draws it at once from what the page kept, then brings it up to date, rather than waiting for the server first.

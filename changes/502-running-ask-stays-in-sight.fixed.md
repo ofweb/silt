@@ -1,1 +1,0 @@
-- A running ask stays in sight under its caller's finished turn, as a running subagent does, rather than folding into the turn's work as though it were done.

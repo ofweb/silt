@@ -1,1 +1,0 @@
-ALTER TABLE org DROP COLUMN defaults;

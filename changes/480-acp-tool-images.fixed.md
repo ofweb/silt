@@ -1,1 +1,0 @@
-- Images an agent's tool returns over ACP, such as a screenshot, show after the tool's result instead of being dropped. They're kept as blobs with their previews, beside the session, as attached images are.

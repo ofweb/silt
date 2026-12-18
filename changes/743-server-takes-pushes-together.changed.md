@@ -1,1 +1,0 @@
-- The server takes many pushes at once: their deltas and index rows are written together by one writer, rather than each push waiting for the one before it to be indexed ([ADR 0183](docs/adr/0183-the-server-holds-the-rooms-in-use.md)).

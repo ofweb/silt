@@ -1,1 +1,0 @@
-- The panel toggle in a thread's header closes the panel from an artifact, or from any other tab, rather than switch it to Changes first.
