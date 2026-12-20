@@ -27,7 +27,7 @@ Each gets its own issue and record, in this order:
 |---|---|---|
 | 0 | **Every message in a thread names its sender.** Messages from agents, scripts and Silt are recorded and shown like prompts, and delivered like the person's prompts and steers, so they also wake an idle agent. The agent sees a header Silt writes. Adds `silt message` for scripts. | [draft](0-messages-with-their-sender.md) |
 | 1 | **Agents start ordinary threads.** In any project of the person's, with the agent, model and place (Local, Worktree or Cloud) a person could choose. The new thread links back to the one that started it. Asks become the case of a thread forked from the caller's. | [draft](1-agents-start-ordinary-threads.md) |
-| 2 | **Wake-ups.** An agent asks to be woken after some minutes, or when a thread it started has made no progress for a while. Messages from #0 cover the rest. | to write |
+| 2 | **Wake-ups.** An agent asks to be woken after some minutes, or when a thread it started has made no progress for a while. Messages from #0 cover the rest. | [draft](2-wake-ups.md) |
 | 3 | **Asking the person.** An agent's question with choices reaches the person as a notification and can be answered from a phone. | to write |
 | 4 | **Choosing an agent and model on purpose.** Per-workspace defaults by kind of task, and what each ask or started thread cost. Agents can read plan usage (ADR 0095). | to write |
 | 5 | **The person merges.** A rule that lets agents take a thread's changes into a branch but leaves merging to the default branch to the person. | to write |
