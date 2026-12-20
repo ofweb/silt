@@ -1,75 +1,85 @@
-# NNNN: Agents ask their person without waiting
+# NNNN: Agents raise questions for discussion
 
 - Status: proposed
 - Date: 2026-12-20
 - Builds on: [draft 0](0-messages-with-their-sender.md) (messages name their sender), [draft 1](1-agents-start-ordinary-threads.md) (agents start ordinary threads), [draft 2](2-wake-ups.md) (wake-ups), [ADR 0026](0026-hosted-mode-and-remote-control.md) (the hosted app relays commands), [ADR 0028](0028-notifications-and-phones.md) (notifications and phones)
 
 ## Context
-An agent can already ask its person something. A question tool, such as Claude Code's or an ACP form, shows as a card in the thread, and the agent waits in `awaiting_input` until it's answered. That suits a question in the middle of a person's own turn: the person is there, and nothing else is going on.
-
-It doesn't suit an agent following longer work for its person, such as one that started threads in several projects (draft 1):
-- **The turn waits.** While its question is open, the agent can't take a report from a thread it started, steer a thread that's going wrong or act on a wake (draft 2). One question stops all of it.
-- **One at a time.** An agent with two decisions for its person has them asked one after the other, each waiting for the last.
-- **Away from the machine.** ADR 0028 notifies for permissions, plans, errors and finished turns. A phone can answer a permission and approve a plan, but there's no notification made to be answered with a choice from a phone.
-- **Out of date.** A question whose answer no longer matters stays open until the person answers it or the turn is stopped.
-
-People handing work to agents want to be asked only for decisions, from wherever they are, and not to hold the work up while they decide.
+An agent can already ask its person something. A question tool, such as Claude Code's or an ACP form, shows as a card in the thread, and the agent waits in `awaiting_input` until it's answered. People handing longer work to agents find it a poor fit:
+- **Picking an answer isn't how decisions are made.** A card offers a few answers to choose from. Often the right response is a conversation: "why do you need this?", "what did you find?", "neither, because…". Sometimes the person needs the agent to step back and hear a principle that changes the question, not answer it.
+- **Too little context.** A question often arrives as one line and a few choices. The person has to open the thread and read back to find out what led to it, what the agent found and what the choice affects, and often can't answer at all from a phone.
+- **The turn waits.** While its question is open, an agent can't take a report from a thread it started, steer one that's going wrong, or act on a wake (draft 2).
+- **Everything comes to the person.** An agent that started threads (draft 1) can't answer their questions, even when it holds the context and the decision is routine. Each one interrupts its person.
 
 ## Decision
-**An agent can ask its person a question and keep working.** `silt_question` is a new MCP tool:
-- `question`: what's to be decided, 1 to 1000 characters. Write it so it can be answered from a phone, without opening the thread;
-- `choices`: 2 to 4, each a `label` of at most 60 characters with an optional `description` of at most 300. The person can always answer in their own words instead;
-- `recommended`: the label the agent would pick, if any;
-- `context`: optional, up to 2000 characters. What it found, what the choice affects, and what it will do meanwhile. Shown when the question is opened;
-- `about`: optional, a thread the question concerns, such as a thread the agent started.
+**A question opens a discussion. It doesn't ask for a choice.** An agent raises one with `silt_question`, and it stays open, with no time limit, until it's settled. The agent keeps working meanwhile.
 
-It answers at once with the question's id. The agent's turn carries on. `silt_questions` lists the thread's questions, open and answered. `silt_question_withdraw {id, why}` takes one back.
+**A question must carry its context.** `silt_question` takes:
+- `question`: what needs deciding or explaining, 1 to 300 characters;
+- `background`, required: what led here, what the agent found, and what it's unsure of and why, 200 to 6000 characters. A question with less is refused, saying what's missing;
+- `options`: optional. The approaches the agent sees, each with its trade-offs. These are material for the discussion, not answers to pick;
+- `leaning`: optional. What the agent would do and why;
+- `meanwhile`, required: what the agent will do, or hold, until it's settled;
+- `links`: threads, files, commits, artifacts or URLs the person may want to open: each with a few words on why it matters;
+- `to`: who should take it up. By default, the thread's starter if the thread was started by an agent (draft 1) and the rules give its questions to starters, else the person.
 
-**The question is a card in the agent's thread,** led by the agent's mark:
-- the question, its choices, the recommended one marked, and a box for an answer in the person's own words;
-- the context, folded;
-- a link to the `about` thread.
+It answers at once with the question's id. `silt_questions` lists the thread's questions, open and settled.
 
-Open questions also show above the thread's composer. A thread with an open question is marked in the sidebar, as a thread waiting on its person is.
+**The question is a card in the agent's thread,** led by the agent's mark. It shows the question, the background, the options, the leaning, what happens meanwhile, the links, and the discussion so far. Open questions also show above the thread's composer, and a thread with one open is marked in the sidebar.
 
-**The person's answer is a message from the person** (draft 0), `in_reply_to` the question:
-- **The agent is idle:** the answer is sent as a prompt, which wakes it.
-- **It's mid-turn:** sent as a steer.
-- **It's waiting on its person for something else:** held until that's answered.
+**The discussion is ordinary messages, grouped under the card.**
+- Anything said in reply to the question is a message (draft 0) `in_reply_to` it: from the card, from the composer with the question picked, or from a phone. It reaches the agent at once:
+  - idle: as a prompt, which wakes it;
+  - mid-turn: as a steer.
+- The agent answers in its own turn, as to any message. A turn started by a message about a question is shown under that question's card as well as in the thread.
+- Several open questions don't tangle: each card holds its own discussion.
 
-The answer names the choice, or holds the person's words, and quotes the question:
+**The person can ask the agent to step back.** Alongside the reply box, **Step back** sends the person's text with a fixed opening from Silt:
 
 ```
-On your question q2 ("Merge the vpn-leak scenario now, or wait for the tunnel variant?"): Wait for the tunnel variant.
+[Silt · your person asks you to step back on question q2]
 ```
 
-The card shows the question as answered, with the answer and who gave it.
+Silt's instructions tell the agent what it means: stop acting on the question's premise, listen to what the person explains, say back what it understood and how that changes its approach, and ask again only if something is still open. The agent settles or withdraws the question, or raises a new one, once the discussion has changed it.
 
-**Only a person answers.** Another agent, a script or Silt can't. A question has no default answer and doesn't expire. An agent that wants to go ahead without an answer says so in `context`, asks for a wake (draft 2), and withdraws the question when it decides.
+**A question is settled with an outcome.** `silt_question_settle {id, outcome, reach}` closes it:
+- `outcome`: what was decided or learned, in the agent's words, 1 to 2000 characters;
+- `reach`: `question` (it settles this question only), `work` (it applies to the rest of this work, such as an initiative), or `project` (it's a principle for the project).
 
-**A withdrawn question** shows as withdrawn on its card, with the agent's reason. Its notification is cleared, and an answer given after that is refused.
+The card shows the outcome. The person can **reopen** a settled question, with a message saying why, and the discussion carries on. An outcome reaching beyond the question is marked on its card. Silt's instructions tell the agent to record it where the project keeps its decisions and principles, as the project's own instructions say. Silt doesn't keep a second copy.
 
-**A new inbox kind, `question`, notifies by default** (ADR 0028):
-- **The notification shows** the thread's title, the question, its choices and the recommended one.
-- **Its inline actions are the choices.** Answering in the person's own words opens the question in the app.
-- **An answer from the inbox** or the hosted app is relayed to the daemon that runs the agent (ADR 0026), with the same checks as a permission's.
-- **On a phone:** a paired phone's default capabilities gain "answer questions", beside answering permissions and reviewing.
-- **Deduplication** is per question, not per thread, so two open questions in one thread are two notifications.
-- **When the person answers in a browser,** the notification is marked read on every device.
+The person can also settle a question themselves, with their own outcome. `silt_question_withdraw {id, why}` lets the agent take back a question that no longer matters. Its card shows why.
 
-**A started thread's questions go to the person, and its starter is told.** Any question an agent asks, with `silt_question` or a question tool, is its own person's to answer. When a thread an agent started (draft 1) asks one, Silt sends the starter a message saying so, with the question. When it's answered, Silt sends the starter the answer. The starter can't answer for the person.
+**Questions never time out.** Silt never answers, settles or withdraws one by itself. An agent that wants to go ahead says so in `meanwhile`, can ask for a wake (draft 2) to look again, and can withdraw or settle the question when it decides. Its person sees all of that.
 
-**Rules limit how many questions wait at once.** Each is a workspace rule, which an org's policy can tighten:
-- open questions per thread, 3 by default. A question over the limit is refused, and the agent has to wait for an answer or withdraw one;
-- whether questions notify, which follows the person's own notification settings.
+**A thread's starter answers its questions, and can bring in the person.** Under a workspace rule (below), a question raised in a thread an agent started goes to the starter:
+- The starter gets the question as a message from Silt, with the whole card. It discusses it with `silt_message` to that thread, `in_reply_to` the question. Its messages are marked as from that agent, as draft 0 says.
+- A blocking question a started thread's question tool asks is answered the same way: `silt_answer {thread, text}` answers it as the starting agent, marked as such.
+- When the starter needs its person, it raises a question of its own, linking to the started thread's question. The person can also join any discussion directly, in any thread, at any time. A person's message on a question takes precedence over an agent's, and Silt's instructions say so.
+- Permissions and plans stay with the person. A starter never answers a permission request or approves a plan in a thread it started.
+
+**The person is notified only of questions addressed to them.** A new inbox kind, `question`, notifies by default (ADR 0028):
+- **The notification shows** the thread's title, the question and the first lines of the background.
+- **Opening it** shows the whole card and its discussion, in the app or on a phone, with a box to reply and **Step back**.
+- **Replies from the inbox** or the hosted app are relayed to the daemon that runs the agent (ADR 0026).
+- **On a phone:** a paired phone's default capabilities gain "discuss questions".
+- **Deduplication** is per question: a new message from the agent in a discussion brings that question's notification up to date rather than adding another.
+
+Questions a starter takes up don't notify the person. They're in the started thread like everything else.
+
+**Rules.** Each is a workspace rule, which an org's policy can tighten:
+- who takes up questions from threads an agent started: their **Starter** (the default) or the **Person**;
+- open questions per thread, 5 by default. A question over the limit is refused until one is settled or withdrawn.
 
 ## Consequences
-- An agent following work for its person asks for decisions and keeps going. The person answers from the inbox, a phone or the thread, and the answer is in the thread as their own message.
-- Every decision the person made is a question and an answer in a thread, which a later agent can find with Silt's history tools.
-- Blocking questions, through a question tool, stay as they are. They suit a question in a person's own turn.
-- Asking spends nothing until the answer comes. Answering wakes the agent, which spends its plan as any prompt does.
-- The server gains a new inbox kind, and the hosted app's relayed commands gain answering a `silt_question`. The wire format between machines doesn't change: a question's card is drawn from its recorded tool call, and its answer is a draft 0 message, which also marks the card answered.
+- The person is asked fewer, better questions: each with its background, and only those the starting agent couldn't settle itself.
+- Decisions are discussions in threads, with their outcomes, so a later agent can find not only what was decided but why, with Silt's history tools. Outcomes reaching beyond a question are written where the project keeps its decisions.
+- An agent with an open question keeps working, so a discussion that takes a day holds up only what depends on it.
+- A starter answering its started threads speaks for its person on routine matters. Everything it says is marked as its own, and the person can step in on any discussion. Permissions and plans stay with the person.
+- The required background makes questions longer to write. That's the point: an agent that can't explain a question hasn't finished thinking about it.
+- Blocking question tools stay. In a person's own turn they're answered as now. In a started thread they're answered by the starter, as above.
+- The server gains a new inbox kind, and the hosted app's relayed commands gain replying to a question. The wire format between machines doesn't change: a card is drawn from its recorded tool calls (`silt_question`, `silt_question_settle`, `silt_question_withdraw`), and every reply is a draft 0 message.
 - Not done yet:
-  - questions asked of someone other than the thread's person, such as a teammate;
-  - a digest of a person's open questions across threads, on the inbox's first screen;
-  - answering by voice from a phone's notification.
+  - questions for someone other than the thread's person, such as a teammate;
+  - a page of the person's open questions across threads, with their background, to work through in one sitting;
+  - replying by voice from a phone.

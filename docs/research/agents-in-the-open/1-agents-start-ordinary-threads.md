@@ -37,7 +37,7 @@ A person who hands work to an agent should find every thread that agent started 
 - The started thread's header says "Started by ⟨starter's title⟩", linking to it.
 - The starter's thread lists what it started under it in the sidebar, as asks are listed now (ADR 0120). Threads in other projects are listed too, each with its project's name.
 
-**The starter hears from what it started.** When a started thread's turn ends, its last message reaches the starter as a message from that agent (draft 0), `in_reply_to` the message that started the turn, with the turn's outcome: finished, failed or stopped. When the started thread starts waiting on its person (a permission or a question), the starter gets a message from Silt saying so. It doesn't get to answer: only the person does.
+**The starter hears from what it started.** When a started thread's turn ends, its last message reaches the starter as a message from that agent (draft 0), `in_reply_to` the message that started the turn, with the turn's outcome: finished, failed or stopped. When the started thread waits on a permission or a plan, the starter gets a message from Silt saying so. Only the person answers those. A started thread's questions go to its starter, as [draft 3](3-ask-the-person.md) says.
 
 **The starter follows and steers what it started:**
 - `silt_started` lists the threads it started, each with its project, agent, model and place, its state (working, waiting on its person, idle, failed, stopped), what it's doing now (ADR 0090's `doing`) and when it was last active;

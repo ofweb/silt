@@ -6,4 +6,4 @@ Drafts for a proposal to extend M36, *Agents ask other agents*. They aren't acce
 - [0: Every message in a thread names its sender](0-messages-with-their-sender.md).
 - [1: Agents start ordinary threads](1-agents-start-ordinary-threads.md).
 - [2: Agents ask to be woken](2-wake-ups.md).
-- [3: Agents ask their person without waiting](3-ask-the-person.md).
+- [3: Agents raise questions for discussion](3-ask-the-person.md).
