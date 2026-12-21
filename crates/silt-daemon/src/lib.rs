@@ -71,6 +71,7 @@ mod mcp_admin;
 pub mod mcp_from_plugins;
 pub mod mcp_import;
 pub mod mcp_oauth;
+mod mcp_offers;
 mod mcp_proposals;
 mod mcp_sandbox;
 pub mod mcp_servers;

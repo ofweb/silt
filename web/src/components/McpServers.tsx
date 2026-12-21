@@ -1,3 +1,4 @@
+import { McpCatalogue } from './McpOverview'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
@@ -227,6 +228,7 @@ export function McpServersTab() {
           , or run <code className="font-mono">silt daemon logs</code>.
         </Banner>
       )}
+      {servers.isSuccess && <McpCatalogue views={views} />}
       {views.length > 0 && (
         <div className={BOX} aria-label="MCP servers">
           {views.map((view) => (

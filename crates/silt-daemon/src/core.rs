@@ -1620,6 +1620,14 @@ impl Core {
                 return;
             }
             match *asking {
+                Request::McpOffered { server, names, bytes } => {
+                    let data = self.data_dir.clone();
+                    let run = self.run_thread(&token).await;
+                    return answer_later(reply, run.map(|thread| async move {
+                        tokio::task::spawn_blocking(move || crate::mcp_offers::record(&data, &thread, &token, server, names, bytes)).await?;
+                        Ok(())
+                    }));
+                }
                 Request::PluginTools => {
                     self.plugin_tools(&token, reply).await;
                     return;
@@ -1776,7 +1784,14 @@ impl Core {
             Request::PluginTools | Request::PluginCall { .. } | Request::PluginWait { .. } => {
                 Response::error("only an agent's run calls plugins, with its token")
             }
-            Request::McpServerTools { .. }
+            Request::McpOffers { thread } => {
+                let data = self.data_dir.clone();
+                return answer_later(reply, self.find_thread(&thread).map(|id| async move {
+                    Ok(tokio::task::spawn_blocking(move || crate::mcp_offers::read(&data, &id.to_string())).await?)
+                }));
+            }
+            Request::McpOffered { .. }
+            | Request::McpServerTools { .. }
             | Request::McpServerCall { .. }
             | Request::McpServerWait { .. }
             | Request::McpServerPropose { .. } => Response::error("only an agent's run calls MCP servers, with its token"),

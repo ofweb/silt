@@ -1,0 +1,1 @@
+- Browse tools across MCP servers in Settings › Plugins and inspect calls and the tools offered to a run in a thread’s Details tab.

@@ -174,6 +174,8 @@ export type PageViewer = {
 
 export type * from './api.generated'
 
+export type McpOffer = { run: string; time_ms: number; server: string; names: string[]; bytes: number }
+
 /** The phone asking, on the network listener (ADR 0112). */
 export type LanMe = {
   phone: string
@@ -580,6 +582,8 @@ export const api = {
   setPageConnectors: (connectors: McpServer[]) => request<unknown>('PUT', '/api/page-connectors', connectors),
   importPageConnectors: () => request<McpServer[]>('POST', '/api/page-connectors/import'),
   /** MCP servers for agents and pages (ADR 0224). */
+  mcpBuiltins: () => request<{ name: string; description: string; inputSchema: unknown }[]>('GET', '/api/mcp-builtins'),
+  mcpOffers: (id: string) => request<McpOffer[]>('GET', `${thread(id)}/mcp-offers`),
   mcpServers: () => request<McpServerView[]>('GET', '/api/mcp-servers'),
   /** Adds `server`, or changes the one named `previous` into it. */
   putMcpServer: (server: McpServer, previous?: string) =>

@@ -111,6 +111,12 @@ Antigravity CLI is what Google moved most Gemini CLI users to in June 2026; Gemi
 ## History tools
 Every agent run through Silt gets Silt's MCP server. Its tools search and read the thread's whole history, before and after compaction, the threads it was forked from, and other threads. They also find which prompt changed a file, and who else is changing a path. [History and search](history-and-search.md) lists them.
 
+**Settings › Plugins › MCP servers › Browse MCP tools** searches Silt's built-ins and installed plugin actions. Choose **Include configured servers** to list their tools too. This can start local servers and contact remote ones. Expand a tool to read its description and, where available, its input schema. Estimates use four bytes per token for the full list. An agent may defer loading tools.
+
+**Thread › Details** groups recorded MCP calls by tool. Expand a call to inspect the agent, input, result and elapsed time. Counts cover the thread's own loaded history, excluding rewound entries. A missing result can mean a call is still running or the transcript is incomplete.
+
+On the local daemon, **Offered tools** shows recent lists returned through Silt's proxies, grouped by run. Changed lists appear separately. The unused filter compares with calls across the loaded thread. Servers an agent connects to directly may appear only in calls. Silt keeps up to 128 lists or 512 KiB per thread on this machine, including tool names and sizes. These lists do not travel with a handoff.
+
 ## Skills and rules
 Silt hands each agent your repository's skills and rules, as far as the agent doesn't read them itself.
 - **Skills** are found in `.silt/skills`, then `.agents/skills`, then `~/.agents/skills`. A name found earlier wins.

@@ -628,7 +628,12 @@ fn read_record(value: &Value) -> Read {
             let (name, input) = match call {
                 "function_call" => {
                     let arguments = field("arguments");
-                    (field("name"), serde_json::from_str(&arguments).unwrap_or(Value::String(arguments)))
+                    let mut name = field("name");
+                    let namespace = field("namespace");
+                    if namespace.starts_with("mcp__") && !name.starts_with("mcp__") {
+                        name = format!("{}__{name}", namespace.trim_end_matches("__"));
+                    }
+                    (name, serde_json::from_str(&arguments).unwrap_or(Value::String(arguments)))
                 }
                 "custom_tool_call" => (field("name"), Value::String(field("input"))),
                 _ => ("local_shell".to_owned(), payload.get("action").cloned().unwrap_or(Value::Null)),
@@ -967,6 +972,12 @@ mod tests {
         let october_21_noon = 1_792_584_000_000;
         assert_eq!(rollouts_since(home.path(), october_21_noon), vec![next_year.clone(), today.clone(), yesterday.clone()]);
         assert_eq!(rollouts(home.path()), vec![next_year, today, yesterday, month_before, old]);
+    }
+
+    #[test]
+    fn keeps_the_server_of_namespaced_mcp_calls() {
+        let call = r#"{"type":"response_item","payload":{"type":"function_call","namespace":"mcp__git","name":"read","arguments":"{}","call_id":"c"}}"#;
+        assert!(matches!(read_line(call).entries.first(), Some(Entry::ToolCall { name, .. }) if name == "mcp__git__read"));
     }
 
     #[test]

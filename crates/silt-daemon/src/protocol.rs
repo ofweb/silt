@@ -1318,6 +1318,16 @@ pub enum Request {
     PluginWait {
         approval: u64,
     },
+    /// A proxy's tools/list response, scoped by the run token.
+    McpOffered {
+        server: String,
+        names: Vec<String>,
+        bytes: usize,
+    },
+    /// Recent tool lists recorded on this machine.
+    McpOffers {
+        thread: String,
+    },
     /// The tools of MCP server `server`, for a run in a workspace it's on
     /// in (ADR 0224); only inside [`Request::Scoped`].
     McpServerTools {

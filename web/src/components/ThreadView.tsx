@@ -36,6 +36,7 @@ import { useTopic, useWarm, warm } from '../bus'
 import { readWhole } from '../diffParse'
 import { useDiffStats } from '../diffStats'
 import { useHideGit, useHideOthers, useShared } from '../hideGit'
+import { ThreadMcp } from './McpOverview'
 import { useHistory } from '../historyLoad'
 import { useShown } from '../pageLog'
 import { appHref, filePath } from '../permalink'
@@ -1858,6 +1859,8 @@ function ThreadUsageSection({ thread }: { thread: string }) {
 
 /** The Thread board's inspector: handoff, lineage, files, commits and comments on code. */
 function Details({
+  entries,
+  complete,
   thread,
   summary,
   total,
@@ -1871,6 +1874,8 @@ function Details({
   thread: string
   summary: ThreadSummary | undefined
   total: number
+  entries: HistoryEntry[]
+  complete: boolean
   /** Every thread, for its lineage. */
   threads: ThreadSummary[]
   /** The agent here, for what its sandbox reaches. */
@@ -1896,6 +1901,7 @@ function Details({
   return (
     <div className="flex flex-col gap-6 px-5 py-5">
       <ThreadUsageSection thread={thread} />
+      <ThreadMcp key={thread} thread={thread} entries={entries} complete={complete} />
       <InspectorSection title="Handoff">
         <KeyValue
           rows={[
@@ -2815,6 +2821,8 @@ function ThreadBody({
                                     />
                                   ) : tab === 'details' ? (
                                     <Details
+                                      entries={entries}
+                                      complete={start === 0 && entries.length >= total}
                                       thread={thread}
                                       summary={summary}
                                       total={total}

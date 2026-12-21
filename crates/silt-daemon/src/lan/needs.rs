@@ -314,6 +314,8 @@ impl Request {
             | Self::PluginCall { .. }
             | Self::ComputerCall { .. }
             | Self::PluginWait { .. }
+            | Self::McpOffered { .. }
+            | Self::McpOffers { .. }
             | Self::McpServerTools { .. }
             | Self::McpServerCall { .. }
             | Self::McpServerWait { .. }

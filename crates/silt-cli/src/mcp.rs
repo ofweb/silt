@@ -105,6 +105,10 @@ pub fn serve_computer(
 }
 
 impl silt_mcp::Backend for ComputerTools {
+    fn offered(&self, tools: &Value) {
+        record_offer(&self.token, silt_agents::COMPUTER_SERVER, tools);
+    }
+
     fn call(&mut self, tool: &str, arguments: &Value) -> Result<silt_mcp::Answer, String> {
         let asking =
             Request::ComputerCall { profile: self.profile.to_string(), tool: tool.to_owned(), arguments: arguments.clone() };
@@ -155,7 +159,21 @@ impl ServerTools {
     }
 }
 
+// Keep only names and the encoded catalogue size. Descriptions and schemas
+// may contain workspace data. An unavailable recorder must never fail discovery.
+fn record_offer(token: &str, server: &str, tools: &Value) {
+    let Some(list) = tools.as_array() else { return };
+    let names = list.iter().filter_map(|tool| tool.get("name")?.as_str().map(str::to_owned)).collect();
+    let asking = Request::McpOffered { server: server.to_owned(), names, bytes: tools.to_string().len() };
+    let request = Request::Scoped { token: token.to_owned(), asking: Box::new(asking) };
+    let _ = ask_daemon_within::<()>(&request, std::time::Duration::from_millis(500));
+}
+
 impl silt_mcp::Backend for ServerTools {
+    fn offered(&self, tools: &Value) {
+        record_offer(&self.token, &self.name, tools);
+    }
+
     fn call(&mut self, tool: &str, arguments: &Value) -> Result<silt_mcp::Answer, String> {
         let asking = Request::McpServerCall { server: self.name.clone(), tool: tool.to_owned(), input: arguments.clone() };
         let mut answer: silt_daemon::plugins::ServerAnswer = self.ask(asking, SERVER_WAIT)?;
@@ -555,6 +573,12 @@ fn memory_tools() -> Vec<Value> {
 }
 
 impl silt_mcp::Backend for DaemonTools {
+    fn offered(&self, tools: &Value) {
+        if let Some(token) = &self.token {
+            record_offer(token, silt_agents::SILT_SERVER, tools);
+        }
+    }
+
     fn shows(&self) -> bool {
         self.shows
     }

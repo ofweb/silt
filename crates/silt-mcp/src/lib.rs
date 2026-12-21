@@ -46,6 +46,9 @@ pub trait Backend {
         None
     }
 
+    /// Observe the final tools/list response, including the run's extra tools.
+    fn offered(&self, _tools: &Value) {}
+
     /// Tools offered beside Silt's, such as the plugins' of the run's
     /// workspace (ADR 0093).
     fn extra(&mut self) -> Vec<Value> {
@@ -781,6 +784,7 @@ fn respond(line: &str, backend: &mut impl Backend, session: &mut Session) -> Opt
                 }
                 all
             });
+            backend.offered(&listed);
             json!({ "tools": listed })
         }
         "prompts/list" => {

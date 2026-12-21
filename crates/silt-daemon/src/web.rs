@@ -299,6 +299,7 @@ fn api_routes() -> Router<Web> {
         .route("/api/page-connectors/import", post(import_page_connectors))
         .route("/api/page-connectors/{name}/tools", get(connector_tools))
         .route("/api/page-connectors/{name}/secret", put(set_connector_secret))
+        .route("/api/mcp-builtins", get(|| async { Json(silt_mcp::tools(true)) }))
         .route("/api/mcp-servers", get(mcp_servers_list))
         .route("/api/mcp-servers/probe", post(mcp_server_probe))
         .route("/api/mcp-servers/importable", get(mcp_server_importable))
@@ -331,6 +332,7 @@ fn api_routes() -> Router<Web> {
         .route("/api/agents/start", post(agent_start).layer(DefaultBodyLimit::max(PROMPT_BODY_BYTES)))
         .route("/api/agents/{agent}/usage", get(agent_usage))
         .route("/api/usage", get(usage_overview))
+        .route("/api/threads/{id}/mcp-offers", get(mcp_offers))
         .route("/api/threads/{id}/usage", get(thread_usage))
         .route("/api/usage/prices", get(usage_prices).put(set_usage_prices))
         .route("/api/clones/branches", get(branches))
@@ -2757,6 +2759,10 @@ async fn usage_overview(State(web): State<Web>, Query(query): Query<UsageOvervie
         },
     )
     .await
+}
+
+async fn mcp_offers(State(web): State<Web>, Path(thread): Path<String>) -> HttpResponse {
+    ask(&web, Request::McpOffers { thread }).await
 }
 
 async fn thread_usage(State(web): State<Web>, Path(thread): Path<String>) -> HttpResponse {
