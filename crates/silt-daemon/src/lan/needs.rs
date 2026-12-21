@@ -135,6 +135,7 @@ impl Request {
             | Self::AcpAgents { .. }
             | Self::AgentUsage { .. }
             | Self::UsageOverview { .. }
+            | Self::ThreadSkills { .. }
             | Self::ThreadUsage { .. }
             | Self::UsagePrices
             | Self::Branches { .. }
@@ -254,6 +255,8 @@ impl Request {
             | Self::AgentUpdate { .. }
             | Self::UpdateStart { .. }
             | Self::UpdateWaiting { .. }
+            | Self::Skills { .. }
+            | Self::SetSkill { .. }
             | Self::SetChatSettings { .. }
             | Self::MakeProject { .. }
             | Self::Adopt { .. }

@@ -116,6 +116,7 @@ mod search_index;
 mod server;
 mod sessions;
 mod sides;
+pub mod skills;
 mod spool;
 pub mod storage;
 mod sync;
