@@ -1,0 +1,1 @@
+- Opening the model picker before starting a thread or chat refreshes the selected account’s models in the background. New choices reported by a running agent also reach the picker right away.

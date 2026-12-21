@@ -806,6 +806,8 @@ export const api = {
     return live
   },
   agents: () => request<AgentChoices>('GET', '/api/agents'),
+  refreshAgent: (agent: string, account?: string) =>
+    request<void>('POST', `/api/agents/${encodeURIComponent(agent)}/refresh`, { account }),
   /**
    * How much of its plan `agent` has used, with the sign-in of `account` if named, else the one it runs with in `thread`
    * (ADR 0095, ADR 0230); a daemon's only.

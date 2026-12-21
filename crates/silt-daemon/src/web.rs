@@ -330,6 +330,7 @@ fn api_routes() -> Router<Web> {
         .route("/api/agents", get(agents))
         .route("/api/agents/start", post(agent_start).layer(DefaultBodyLimit::max(PROMPT_BODY_BYTES)))
         .route("/api/agents/{agent}/usage", get(agent_usage))
+        .route("/api/agents/{agent}/refresh", post(refresh_agent))
         .route("/api/usage", get(usage_overview))
         .route("/api/threads/{id}/usage", get(thread_usage))
         .route("/api/usage/prices", get(usage_prices).put(set_usage_prices))
@@ -2698,6 +2699,15 @@ async fn live(State(web): State<Web>, Path(thread): Path<String>) -> HttpRespons
 
 async fn agents(State(web): State<Web>) -> HttpResponse {
     ask(&web, Request::AcpAgents).await
+}
+
+#[derive(Deserialize)]
+struct RefreshAgent {
+    account: Option<String>,
+}
+
+async fn refresh_agent(State(web): State<Web>, Path(agent): Path<String>, Json(body): Json<RefreshAgent>) -> HttpResponse {
+    ask(&web, Request::RefreshAgent { agent, account: body.account }).await
 }
 
 #[derive(Deserialize)]

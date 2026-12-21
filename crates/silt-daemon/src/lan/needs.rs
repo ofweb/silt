@@ -193,7 +193,8 @@ impl Request {
             Self::HostAnswer { .. } => Machine,
             Self::SetUpdateBranch { .. } | Self::SetUpdateSource { .. } => Machine,
             Self::AcpStart { options, .. } if options.sandbox.is_some() || options.computer == Some(true) => Machine,
-            Self::AcpStart { .. }
+            Self::RefreshAgent { .. }
+            | Self::AcpStart { .. }
             | Self::AcpStop { .. }
             | Self::AcpStopTask { .. }
             | Self::AcpMode { .. }

@@ -1327,6 +1327,7 @@ export function AgentDock({
       ) : (
         startable && (
           <AgentSettings
+            beforeStart={{ agent, account }}
             settings={seenSettings}
             value={startValue}
             onSetting={(id, value) => setChosenSettings({ ...chosenSettings, [id]: value })}

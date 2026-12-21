@@ -726,25 +726,13 @@ impl Core {
         let now = now_ms();
         let installed = agents_here(&self.data_dir);
         // What each offers as last seen here, else as Silt knows it; one not asked lately is asked again, behind the answer.
-        let asking = std::env::var_os("SILT_ASK_AGENTS").is_none_or(|value| value != "0");
-        while self.probes.try_join_next().is_some() {}
+        let asking = ask_agents();
         // One that didn't answer isn't asked again before then either, rather than on every look.
         let to_ask: Vec<&AgentInfo> = installed
             .iter()
-            .filter(|agent| {
-                agent.id != registry::LOCAL_AGENT
-                    && asking
-                    && seen.get(&agent.id).is_none_or(|seen| now - seen.seen_ms > ASK_AGAIN_MS)
-                    && self.asked.get(&agent.id).is_none_or(|asked| now - asked > ASK_AGAIN_MS)
-            })
+            .filter(|agent| agent.id != registry::LOCAL_AGENT && asking && self.due_to_ask(&agent.id, &seen, now, ASK_AGAIN_MS))
             .collect();
-        let round = std::sync::Arc::new(std::sync::Mutex::new(lifecycle::Round::new(to_ask.len(), Instant::now())));
-        for agent in to_ask {
-            self.asked.insert(agent.id.clone(), now);
-            let (events, info, data_dir, ending) =
-                (self.events.clone(), agent.clone(), self.data_dir.clone(), self.ending.subscribe());
-            self.probes.spawn(probe_agent(events, info, data_dir, ending, round.clone()));
-        }
+        self.probe_agents(to_ask, &silt_workspace::AccountName::default_account(), now);
         AgentChoices {
             agents: installed
                 .into_iter()
@@ -790,6 +778,45 @@ impl Core {
         }
     }
 
+    fn due_to_ask(&self, key: &str, seen: &HashMap<String, Seen>, now: i64, interval: i64) -> bool {
+        seen.get(key).is_none_or(|seen| now - seen.seen_ms > interval)
+            && self.asked.get(key).is_none_or(|asked| now - asked > interval)
+    }
+
+    /// Opening a picker can recheck one account sooner than the daily check of every installed agent.
+    pub(crate) fn refresh_agent(&mut self, agent: &str, account: Option<&str>) -> Result<(), CoreError> {
+        if agent == registry::LOCAL_AGENT || !ask_agents() {
+            return Ok(());
+        }
+        let account = crate::accounts::named(account)?.unwrap_or_else(silt_workspace::AccountName::default_account);
+        let now = now_ms();
+        if self.due_to_ask(&seen_key(agent, &account), &read_seen(&self.data_dir), now, PICKER_REFRESH_MS)
+            && let Some(info) = registry::installed_here(&self.data_dir).iter().find(|info| info.id == agent)
+        {
+            self.probe_agents(vec![info], &account, now);
+        }
+        Ok(())
+    }
+
+    fn probe_agents(&mut self, agents: Vec<&AgentInfo>, account: &silt_workspace::AccountName, now: i64) {
+        while self.probes.try_join_next().is_some() {}
+        let round = std::sync::Arc::new(std::sync::Mutex::new(lifecycle::Round::new(agents.len(), Instant::now())));
+        for agent in agents {
+            let key = seen_key(&agent.id, account);
+            self.asked.insert(key.clone(), now);
+            let Ok(env) = self.account_env(&agent.id, account) else { continue };
+            self.probes.spawn(probe_agent(
+                self.events.clone(),
+                agent.clone(),
+                self.data_dir.clone(),
+                self.ending.subscribe(),
+                round.clone(),
+                key,
+                env,
+            ));
+        }
+    }
+
     /// Keeps what an agent said it offers when asked, and tells the web UI.
     pub(crate) fn agent_probed(&mut self, agent: String, offered: Option<Offered>) {
         let Some(Offered { modes, settings, accepts }) = offered else {
@@ -804,14 +831,28 @@ impl Core {
             commands: Vec::new(),
             sign_in: Vec::new(),
         };
-        self.keep_seen(agent, seen);
-        self.announce(crate::protocol::BusEvent::Agents);
+        let asked = self.asked.get(&agent).copied();
+        self.keep_seen(agent, seen, asked);
     }
 
-    fn keep_seen(&self, agent: String, mut kept: Seen) {
+    fn keep_seen(&self, agent: String, mut kept: Seen, asked: Option<i64>) {
         let mut seen = read_seen(&self.data_dir);
         // Asking what an agent offers shows neither how it plans nor its commands.
         if let Some(old) = seen.get(&agent) {
+            if let Some(asked) = asked {
+                // A thread may have reported newer choices while the probe was starting.
+                if old.seen_ms >= asked {
+                    return;
+                }
+                // A probe reports the agent's defaults. Keep the person's last choices where still offered.
+                for setting in &mut kept.settings {
+                    if let Some(previous) = old.settings.iter().find(|item| item.id == setting.id)
+                        && setting.choices.iter().any(|choice| choice.id == previous.current)
+                    {
+                        setting.current.clone_from(&previous.current);
+                    }
+                }
+            }
             kept.presents_plans |= old.presents_plans;
             if kept.commands.is_empty() {
                 kept.commands.clone_from(&old.commands);
@@ -820,12 +861,17 @@ impl Core {
                 kept.sign_in.clone_from(&old.sign_in);
             }
         }
+        let changed = seen.get(&agent).is_none_or(|old| {
+            old.settings != kept.settings || old.modes != kept.modes || old.takes != kept.takes || old.commands != kept.commands
+        });
         seen.insert(agent, kept);
         let written = serde_json::to_vec_pretty(&seen)
             .map_err(std::io::Error::other)
             .and_then(|json| std::fs::write(self.data_dir.join(SEEN), json));
         if let Err(error) = written {
             warn!(%error, "could not keep the agent's modes and settings");
+        } else if changed {
+            self.announce(crate::protocol::BusEvent::Agents);
         }
     }
 
@@ -845,7 +891,7 @@ impl Core {
             sign_in: Vec::new(),
         };
         // An account's plan may offer other models than another's (ADR 0230).
-        self.keep_seen(seen_key(&run.info.id, &run.account), seen);
+        self.keep_seen(seen_key(&run.info.id, &run.account), seen, None);
     }
 
     /// Starts `agent` in the thread's checkout, making one from a known
@@ -3577,7 +3623,7 @@ pub(crate) fn seen_model_name(data_dir: &Path, agent: &str, model: &str) -> Opti
 }
 
 /// What an agent takes attached to a prompt, as kept beside its modes.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Takes {
     images: bool,
     files: bool,
@@ -3605,6 +3651,11 @@ pub(crate) struct Offered {
 
 /// How long what an agent offers is taken as current: models and effort levels change with its releases.
 const ASK_AGAIN_MS: i64 = 24 * 60 * 60 * 1000;
+const PICKER_REFRESH_MS: i64 = 5 * 60 * 1000;
+
+fn ask_agents() -> bool {
+    std::env::var_os("SILT_ASK_AGENTS").is_none_or(|value| value != "0")
+}
 
 /// How long an agent asked what it offers may take to open its session.
 const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
@@ -3759,22 +3810,25 @@ async fn probe_agent(
     data_dir: PathBuf,
     ending: tokio::sync::watch::Receiver<bool>,
     round: std::sync::Arc<std::sync::Mutex<lifecycle::Round>>,
+    key: String,
+    account_env: Vec<(String, String)>,
 ) {
     let asked = Instant::now();
-    let (probe, offered) = ask_agent(&info, &data_dir, ending).await;
+    let (probe, offered) = ask_agent(&info, &data_dir, ending, account_env).await;
     let took = asked.elapsed();
     lifecycle::probed(&info.id, &probe, took);
     let done = round.lock().unwrap_or_else(std::sync::PoisonError::into_inner).done(&info.id, &probe, took, Instant::now());
     if let Some(done) = done {
         done.log();
     }
-    let _ = events.send(Event::AgentProbed { agent: info.id, offered });
+    let _ = events.send(Event::AgentProbed { agent: key, offered });
 }
 
 async fn ask_agent(
     info: &AgentInfo,
     data_dir: &Path,
     mut ending: tokio::sync::watch::Receiver<bool>,
+    account_env: Vec<(String, String)>,
 ) -> (lifecycle::Probe, Option<Offered>) {
     use lifecycle::Probe;
     let command = tokio::select! {
@@ -3792,7 +3846,7 @@ async fn ask_agent(
     let start = Start {
         program,
         args,
-        env: registry::agent_environment(&info.id, data_dir).into_iter().chain(env).collect(),
+        env: registry::agent_environment(&info.id, data_dir).into_iter().chain(env).chain(account_env).collect(),
         cwd,
         mcp: None,
         computer: None,
@@ -4808,6 +4862,47 @@ mod tests {
         std::fs::write(crate::media::uploads_dir(data.path()).join(&hash), vec![0; ATTACHMENTS_BYTES + 1]).expect("write");
         let decoded = decode(vec![upload(&hash)], data.path()).expect("an upload");
         assert_eq!(decoded.uploaded[0].path, crate::media::uploads_dir(data.path()).join(&hash));
+    }
+
+    #[tokio::test]
+    async fn a_picker_refresh_keeps_the_selection_and_yields_to_a_newer_run() {
+        let data = tempfile::tempdir().expect("temp dir");
+        let store = Store::open(data.path()).await.expect("opens");
+        let (events, _) = mpsc::unbounded_channel();
+        let mut core = Core::load(store, ActorId(1), data.path(), events).await.expect("loads");
+        let mut heard = core.bus.subscribe();
+        let key = "codex-acp@work";
+        let model = |ids: &[&str]| silt_acp::Setting {
+            id: "model".into(),
+            category: Some("model".into()),
+            name: "Model".into(),
+            current: ids[0].into(),
+            choices: ids.iter().map(|id| silt_acp::Choice { id: (*id).into(), name: (*id).into(), description: None }).collect(),
+        };
+        let run = |seen_ms| Seen { settings: vec![(&model(&["chosen"])).into()], seen_ms, ..Seen::default() };
+        core.keep_seen(key.into(), run(1), None);
+        assert_eq!(heard.try_recv().unwrap(), crate::protocol::BusEvent::Agents);
+        let now = PICKER_REFRESH_MS + 2;
+        let seen = read_seen(data.path());
+        assert!(!core.due_to_ask(key, &seen, now, ASK_AGAIN_MS));
+        assert!(core.due_to_ask(key, &seen, now, PICKER_REFRESH_MS));
+        core.asked.insert(key.into(), now);
+        assert!(!core.due_to_ask(key, &seen, now, PICKER_REFRESH_MS));
+        let answer = || Some(Offered { modes: None, settings: vec![model(&["new", "chosen"])], accepts: Accepts::default() });
+        core.agent_probed(key.into(), answer());
+        assert_eq!(heard.try_recv().unwrap(), crate::protocol::BusEvent::Agents);
+        let seen = read_seen(data.path());
+        assert!(!seen.contains_key("codex-acp"));
+        let setting = &seen[key].settings[0];
+        assert_eq!(setting.choices.len(), 2);
+        assert_eq!(setting.current, "chosen");
+
+        core.keep_seen(key.into(), run(now + 1), None);
+        assert_eq!(heard.try_recv().unwrap(), crate::protocol::BusEvent::Agents);
+        core.keep_seen(key.into(), run(now + 2), None);
+        core.agent_probed(key.into(), answer());
+        assert!(heard.try_recv().is_err(), "neither a timestamp nor a late answer changes the picker");
+        assert_eq!(read_seen(data.path())[key].settings[0].choices.len(), 1);
     }
 
     #[tokio::test]

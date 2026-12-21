@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { AgentSetting } from '../api'
+import { api, type AgentSetting } from '../api'
 import { AgentSettings } from './AgentSettings'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const setting = (id: string, name: string, category: string | null, current: string, choices: [string, string][]) =>
   ({
@@ -54,4 +57,18 @@ test('an agent without a context setting shows no context row', () => {
   render(<AgentSettings settings={copilot.slice(0, 2)} onSetting={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: /^model and effort/ }))
   expect(screen.queryByRole('radiogroup', { name: 'context' })).toBeNull()
+})
+
+test('opening the picker checks the selected account before a start, and a live session supplies its own settings', () => {
+  const refresh = vi.spyOn(api, 'refreshAgent').mockResolvedValue()
+  const props = { settings: copilot, onSetting: vi.fn() }
+  const target = { agent: 'github-copilot-cli', account: 'work' }
+  const { rerender } = render(<AgentSettings {...props} beforeStart={target} />)
+  expect(refresh).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: /^model and effort/ }))
+  expect(refresh).toHaveBeenCalledWith(target.agent, target.account)
+  rerender(<AgentSettings {...props} />)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  rerender(<AgentSettings {...props} beforeStart={target} settings={[]} />)
+  expect(refresh).toHaveBeenCalledTimes(2)
 })

@@ -1561,6 +1561,11 @@ pub enum Request {
     /// The agents the web UI can start, and the clones to start new threads
     /// in.
     AcpAgents,
+    /// Recheck what the selected account offers when the model picker opens.
+    RefreshAgent {
+        agent: String,
+        account: Option<String>,
+    },
     /// How much of its plan `agent` has used, with the sign-in it would run
     /// with in `thread`'s folder, else this machine's (ADR 0095). With
     /// `refresh`, asks the provider anew rather than reusing the cached answer.

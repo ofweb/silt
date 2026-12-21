@@ -57,6 +57,16 @@ describe('restartChoices', () => {
     expect(restart.value(setting!, 'gpt-6.2-sol')).toBe('gpt-6.2-sol')
   })
 
+  it('offers new models on a stopped thread and keeps only selections still available', () => {
+    const old = stopped(copilot!.id, 'claude-opus-5.5')
+    old.settings[0]!.choices = old.settings[0]!.choices.slice(1)
+    const restart = restartChoices(copilot!.id, old, copilot, undefined)
+    const setting = restart.settings[0]!
+    expect(setting.choices).toEqual(copilot!.settings[0]!.choices)
+    expect(restart.value(setting, 'retired')).toBe('claude-opus-5.5')
+    expect(restart.value(setting, 'gpt-6.2-sol')).toBe('gpt-6.2-sol')
+  })
+
   it("keeps the thread's own model once the daemon restarted, over the workspace's and as it last ran anywhere", () => {
     const kept = { agent: 'GitHub Copilot', settings: { model: 'claude-sonnet-5.5' } }
     const restart = restartChoices('github-copilot-cli', null, copilot, { model: 'claude-opus-5.5' }, kept)

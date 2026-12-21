@@ -341,7 +341,7 @@ impl Core {
         // So an account can sign in later without a thread (ADR 0230).
         let mut seen = super::read_seen(&self.data_dir).remove(&agent_id).unwrap_or_default();
         seen.sign_in = remembered;
-        self.keep_seen(agent_id, seen);
+        self.keep_seen(agent_id, seen, None);
         Ok(())
     }
 

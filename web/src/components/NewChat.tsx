@@ -277,6 +277,7 @@ export function NewChat() {
                   }
                 />
                 <AgentSettings
+                  beforeStart={{ agent, account }}
                   settings={settings}
                   value={settingValue}
                   onSetting={(id, value) => setChosenSettings({ ...chosenSettings, [id]: value })}

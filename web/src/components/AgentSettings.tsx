@@ -1,8 +1,19 @@
-import type { AgentSetting } from '../api'
+import { useEffect } from 'react'
+import { api, type AgentSetting } from '../api'
 import { effortLevel, isContext, isEffort, isModel } from '../agentSettings'
 import { Icon, Popover, cx } from '../ui'
 import { EffortBars } from './AgentPickers'
 import { GHOST_CHIP } from './ChipSelect'
+
+type BeforeStart = { agent: string; account?: string }
+
+// Changes arrive over the agents event. Keep the last choices usable if the agent can't be reached.
+function useRefreshAgent(target?: BeforeStart) {
+  const { agent, account } = target ?? {}
+  useEffect(() => {
+    if (agent && agent !== 'local') void api.refreshAgent(agent, account).catch(() => {})
+  }, [agent, account])
+}
 
 /**
  * An agent's settings as both composers show them (ADR 0114): its model and how hard it thinks, in one chip, and in its
@@ -10,10 +21,12 @@ import { GHOST_CHIP } from './ChipSelect'
  * permissions menu moves the agent between them (ADR 0118).
  */
 export function AgentSettings({
+  beforeStart,
   settings,
   value = (setting) => setting.current,
   onSetting,
 }: {
+  beforeStart?: BeforeStart
   settings: AgentSetting[]
   /** What a setting shows as chosen, where the composer keeps its own choice. */
   value?: (setting: AgentSetting) => string
@@ -27,6 +40,8 @@ export function AgentSettings({
   const level = effort && effortLevel(effort.choices, value(effort))
   const bars = level && level.at !== null && <EffortBars at={level.at} of={level.of} />
   const named = [modelName, effortName && `${effortName} effort`].filter(Boolean).join(' · ')
+  // With no picker to open yet, ask as soon as the composer appears.
+  useRefreshAgent(model || effort ? undefined : beforeStart)
   if (!model && !effort) return null
   return (
     <Popover
@@ -45,6 +60,7 @@ export function AgentSettings({
     >
       {(close) => (
         <ModelAndEffort
+          beforeStart={beforeStart}
           model={model}
           effort={effort}
           context={context}
@@ -64,12 +80,14 @@ const MAX_STEPS_WITH_BARS = 6
 
 /** The model chip's panel: the agent's models to pick one, then how hard it thinks, in steps, then its context window. */
 function ModelAndEffort({
+  beforeStart,
   model,
   effort,
   context,
   value,
   onSetting,
 }: {
+  beforeStart?: BeforeStart
   model?: AgentSetting
   effort?: AgentSetting
   context?: AgentSetting
@@ -77,6 +95,7 @@ function ModelAndEffort({
   /** `done` closes the panel, as picking a model does; a step of effort leaves it open. */
   onSetting: (id: string, value: string, done: boolean) => void
 }) {
+  useRefreshAgent(beforeStart)
   return (
     <div className="flex flex-col">
       {model && (

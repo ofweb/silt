@@ -188,23 +188,24 @@ export function restartChoices(
   const own = stopped?.agent_id === agent ? stopped : undefined
   const modes = own ? own.modes : (seen?.modes ?? null)
   const thread = seen && kept?.agent === seen.name ? kept.settings : undefined
-  const offered = (setting: AgentSetting) => {
-    const value = thread?.[setting.id]
-    return setting.choices.some((choice) => choice.id === value) ? value : undefined
-  }
+  // A stopped session remembers the thread's selection, but its list of models can be out of date.
+  const settings = seen?.settings.length ? seen.settings : (own?.settings ?? [])
   return {
     modes,
-    settings: startSettings((own ?? seen)?.settings ?? [], modes?.available),
-    value: (setting, chosen) =>
-      own ? (chosen ?? setting.current) : startingValue(setting, chosen ?? offered(setting), preferred?.[setting.id]),
+    settings: startSettings(settings, modes?.available),
+    value: (setting, chosen) => {
+      const previous = own?.settings.find((each) => each.id === setting.id)?.current ?? thread?.[setting.id]
+      const last = setting.choices.some((choice) => choice.id === previous) ? previous : undefined
+      return startingValue(setting, chosen, last ?? preferred?.[setting.id])
+    },
   }
 }
 
 /** What a setting starts with: the person's choice, else the workspace's default while the agent still lists it, else as it last ran. */
 export function startingValue(setting: AgentSetting, chosen: string | undefined, preferred: string | undefined): string {
-  return (
-    chosen ?? (preferred !== undefined && setting.choices.some((choice) => choice.id === preferred) ? preferred : setting.current)
-  )
+  if (chosen !== undefined && setting.choices.some((choice) => choice.id === chosen)) return chosen
+  if (preferred !== undefined && setting.choices.some((choice) => choice.id === preferred)) return preferred
+  return setting.current
 }
 
 /** How a state reads after the agent's name (ADR 0022). */

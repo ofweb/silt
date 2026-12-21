@@ -2417,6 +2417,7 @@ impl Core {
                 return answer_later(reply, self.presence(&thread, file, line, draft, leaving));
             }
             Request::AcpAgents => Response::ok(self.acp_agents()),
+            Request::RefreshAgent { agent, account } => to_response(self.refresh_agent(&agent, account.as_deref())),
             Request::AgentUsage { agent, thread, refresh, account } => {
                 // A thread's folder may be in a workspace whose agents sign in apart; a thread not here asks as this machine.
                 let found = thread.as_deref().and_then(|thread| self.find_thread(thread).ok());
