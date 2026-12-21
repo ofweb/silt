@@ -2553,6 +2553,12 @@ impl Core {
                 Ok(()) => Response::ok(self.lan.view()),
                 Err(error) => Response::error(error),
             },
+            Request::LanConfigure { scope, tailscale_auto_allow } => {
+                match self.lan.configure(scope, tailscale_auto_allow).await {
+                    Ok(view) => Response::ok(view),
+                    Err(error) => Response::error(error),
+                }
+            }
             Request::LanPair { capabilities } => match self.lan.pair(capabilities) {
                 Ok(view) => Response::ok(view),
                 Err(error) => Response::Error { message: error },
