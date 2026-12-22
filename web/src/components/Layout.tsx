@@ -130,8 +130,7 @@ function TabBar() {
 }
 
 /** Only while the connection to the daemon or server is down. */
-function Reconnecting() {
-  const connected = useBusConnected()
+function Reconnecting({ connected }: { connected: boolean }) {
   if (connected) return null
   return (
     <p
@@ -154,6 +153,7 @@ export function Layout() {
   useThemeActions()
   useNotifier()
   useOpenAsked()
+  const connected = useBusConnected()
   const unpaired = useLanUnpaired()
   const aside = useRef<HTMLElement>(null)
   const sidebar = useDragWidth('silt-sidebar-width', SIDEBAR, 'right', '--sidebar', aside)
@@ -203,8 +203,8 @@ export function Layout() {
           />
         )}
         <main ref={scroll} inert={sidebarShown || undefined} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <Reconnecting />
-          <ErrorBoundary>
+          <Reconnecting connected={connected} />
+          <ErrorBoundary path={path} connected={connected}>
             <MainScroll.Provider value={scroll}>
               <Drawer.Provider value={{ open: sidebarShown, toggle: () => setSidebarShown(!sidebarShown) }}>
                 {unpaired ? <LanUnpaired /> : <Outlet />}

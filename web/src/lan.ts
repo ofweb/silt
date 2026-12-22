@@ -1,7 +1,7 @@
 // Phones on the local network (ADR 0112): what the machine's UI and a paired phone each ask of the daemon.
 
 import { useQuery } from '@tanstack/react-query'
-import { api } from './api'
+import { api, ApiError } from './api'
 import { keys } from './query'
 import { hosted, onLan } from './served'
 
@@ -18,5 +18,5 @@ export function useLanMe() {
 /** Whether this is a phone on the network that isn't paired, or no longer is. */
 export function useLanUnpaired(): boolean {
   const me = useLanMe()
-  return onLan() && me.isError
+  return onLan() && me.error instanceof ApiError && me.error.status === 401
 }
