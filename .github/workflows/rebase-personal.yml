@@ -1,0 +1,97 @@
+name: Rebase personal overnight
+on:
+  schedule:
+    - cron: '0 5 * * *'
+      timezone: Europe/Copenhagen
+permissions:
+  contents: write
+concurrency:
+  group: rebase-personal-overnight
+  cancel-in-progress: false
+jobs:
+  rebase:
+    if: github.repository == 'ofweb/silt' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Rebase personal onto upstream
+        id: rebase
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          within_window() {
+            test "$(TZ=Europe/Copenhagen date +%H)" = 05
+          }
+          if ! within_window; then
+            echo "Skipped: outside overnight window."
+            exit 0
+          fi
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          export GIT_TERMINAL_PROMPT=0 GIT_EDITOR=: GIT_SEQUENCE_EDITOR=:
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          mkdir "$scratch/repo"
+          cd "$scratch/repo"
+          git init -q
+          git config core.hooksPath /dev/null
+          git config rerere.enabled false
+          git config commit.gpgsign false
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin https://github.com/ofweb/silt.git
+          git remote add upstream https://github.com/Urcra/silt.git
+          git fetch --quiet --no-tags origin refs/heads/personal:refs/remotes/origin/personal
+          git fetch --quiet --no-tags upstream refs/heads/main:refs/remotes/upstream/main
+          old=$(git rev-parse refs/remotes/origin/personal)
+          base=$(git rev-parse refs/remotes/upstream/main)
+          if git merge-base --is-ancestor "$base" "$old"; then
+            echo "Already up to date."
+            exit 0
+          fi
+          git checkout --quiet --detach "$old"
+          # No repository code is run. Keep diagnostics local to the ephemeral runner.
+          if ! git rebase --rebase-merges "$base" >"$scratch/rebase.log" 2>&1; then
+            git ls-files -u >"$scratch/unmerged"
+            git rebase --abort >/dev/null 2>&1 || true
+            if test -s "$scratch/unmerged"; then
+              echo "conflict=true" >>"$GITHUB_OUTPUT"
+              echo "Rebase conflict; remote branch unchanged."
+              exit 0
+            fi
+            echo "Rebase failed without an identified merge conflict."
+            exit 1
+          fi
+          git merge-base --is-ancestor "$base" HEAD
+          new=$(git rev-parse HEAD)
+          if ! within_window; then
+            echo "Skipped push: outside overnight window."
+            exit 0
+          fi
+          # Limit the credential to this specific push. No persistent GitHub credential.
+          askpass="$scratch/askpass"
+          cat >"$askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$GH_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$askpass"
+          if ! GIT_ASKPASS="$askpass" git push --quiet --force-with-lease="refs/heads/personal:$old" origin HEAD:refs/heads/personal >"$scratch/push.log" 2>&1; then
+            actual=$(git ls-remote origin refs/heads/personal | cut -f1)
+            if test "$actual" != "$old"; then
+              echo "Skipped: personal moved during the run."
+              exit 0
+            fi
+            echo "Push failed; no update verified."
+            exit 1
+          fi
+          actual=$(git ls-remote origin refs/heads/personal | cut -f1)
+          test "$actual" = "$new"
+          echo "Rebased and verified personal."
+      - name: Rebase conflict (personal unchanged)
+        if: steps.rebase.outputs.conflict == 'true'
+        run: exit 1
