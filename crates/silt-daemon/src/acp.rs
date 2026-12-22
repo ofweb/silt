@@ -1318,6 +1318,7 @@ impl Core {
             memory: None,
             instructions: None,
             deny_read: Vec::new(),
+            v1_only: false,
         })
     }
 
@@ -3832,6 +3833,7 @@ async fn ask_agent(
         memory: None,
         instructions: None,
         deny_read: Vec::new(),
+        v1_only: false,
     };
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let handle = silt_acp::start(start.for_agent(&info.id), sender);
