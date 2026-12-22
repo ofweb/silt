@@ -292,6 +292,23 @@ describe("the bus's socket", () => {
     vi.unstubAllGlobals()
   })
 
+  it('replaces a stalled handshake after a network change and restores subscriptions once', () => {
+    bus.subscribe('threads')
+    FakeSocket.opened[0].onclose?.()
+    vi.advanceTimersByTime(1000)
+    const stalled = FakeSocket.opened[1]
+    vi.advanceTimersByTime(QUIET_MS)
+    expect(stalled.closed).toBe(false)
+    vi.advanceTimersByTime(6000)
+    expect(stalled.closed).toBe(true)
+    stalled.open()
+    expect(bus.connected()).toBe(false)
+    FakeSocket.opened[2].open()
+    expect(bus.connected()).toBe(true)
+    expect(resumed).toBe(1)
+    expect(FakeSocket.opened[2].sent).toEqual([JSON.stringify({ subscribe: ['threads'] })])
+  })
+
   it('is given up once quiet past the beat, and the page reads again once another opens', () => {
     vi.advanceTimersByTime(QUIET_MS + 5000)
     expect(FakeSocket.opened[0].closed).toBe(true)

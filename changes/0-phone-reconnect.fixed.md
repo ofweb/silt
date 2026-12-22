@@ -1,0 +1,1 @@
+- Phones retry stalled connections and recover a failed page when the daemon reconnects or you switch tabs. A temporary network error no longer asks you to pair again.

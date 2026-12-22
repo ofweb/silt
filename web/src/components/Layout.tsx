@@ -151,8 +151,7 @@ function ScheduledRestart() {
 }
 
 /** Only while the connection to the daemon or server is down. */
-function Reconnecting() {
-  const connected = useBusConnected()
+function Reconnecting({ connected }: { connected: boolean }) {
   if (connected) return null
   return (
     <p
@@ -175,6 +174,7 @@ export function Layout() {
   useThemeActions()
   useNotifier()
   useOpenAsked()
+  const connected = useBusConnected()
   const unpaired = useLanUnpaired()
   const aside = useRef<HTMLElement>(null)
   const sidebar = useDragWidth('silt-sidebar-width', SIDEBAR, 'right', '--sidebar', aside)
@@ -226,8 +226,8 @@ export function Layout() {
         <div inert={sidebarShown || undefined} className="flex min-w-0 flex-1 flex-col">
           {!hosted() && !unpaired && path !== '/settings/daemons' && <ScheduledRestart />}
           <main ref={scroll} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <Reconnecting />
-            <ErrorBoundary>
+            <Reconnecting connected={connected} />
+            <ErrorBoundary path={path} connected={connected}>
               <MainScroll.Provider value={scroll}>
                 <Drawer.Provider value={{ open: sidebarShown, toggle: () => setSidebarShown(!sidebarShown) }}>
                   {unpaired ? <LanUnpaired /> : <Outlet />}

@@ -113,10 +113,10 @@ export class Bus {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
   }
 
-  /** Gives up an open socket that has said nothing for too long; answers whether it did. */
+  /** Gives up a socket that has taken too long to open or gone quiet; answers whether it did. */
   check(): boolean {
     const socket = this.socket
-    if (!socket || socket.readyState !== WebSocket.OPEN || Date.now() - this.heardAt <= QUIET_MS) return false
+    if (!socket || Date.now() - this.heardAt <= QUIET_MS) return false
     socket.onopen = socket.onmessage = socket.onclose = null
     socket.close()
     this.closed()
@@ -185,6 +185,7 @@ export class Bus {
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const socket = new WebSocket(`${scheme}://${window.location.host}${apiUrl('/api/events')}?token=${token()}`)
     this.socket = socket
+    this.heardAt = Date.now()
     socket.onopen = () => {
       this.heardAt = Date.now()
       this.poll(false)
