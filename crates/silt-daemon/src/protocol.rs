@@ -1814,6 +1814,12 @@ pub enum Request {
     LeaveOrg {
         server: Option<String>,
     },
+    /// Pauses syncing with `server`, keeping the sign-in, or resumes it
+    /// (ADR 0237).
+    PauseServer {
+        server: String,
+        paused: bool,
+    },
     PeopleChange {
         change: silt_proto::PeopleChange,
     },

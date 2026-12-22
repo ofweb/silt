@@ -364,6 +364,7 @@ impl Request {
             | Self::SyncLowering { .. }
             | Self::People
             | Self::LeaveOrg { .. }
+            | Self::PauseServer { .. }
             | Self::PublishToServer { .. }
             | Self::PeopleChange { .. }
             | Self::AddClone { .. }
