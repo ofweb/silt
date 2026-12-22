@@ -211,18 +211,39 @@ export function AskCard({ step, thread, asked }: { step: ToolStep; thread: strin
           </Button>
         )}
       </div>
+      {!open && ask && (
+        <div className="flex flex-col gap-1 px-3 pb-2 text-fg-1 [overflow-wrap:anywhere]">
+          <p className="line-clamp-2">
+            <span className="font-medium">
+              {ask.caller_agent} → {name}
+            </span>{' '}
+            {asked.prompt}
+          </p>
+          {ask.report && (
+            <p className="line-clamp-3" data-testid="ask-report">
+              <span className="font-medium">
+                {name} → {ask.caller_agent} · Latest report
+              </span>{' '}
+              {ask.report}
+            </p>
+          )}
+          {why && <p className="line-clamp-2 text-fg-2">{why}</p>}
+        </div>
+      )}
       {open && (
-        <div className="flex flex-col gap-2 px-3 py-2">
+        <div className="flex flex-col gap-2 px-3 py-2 [overflow-wrap:anywhere]">
           {ask && <WhereLine ask={ask} />}
           <div className="flex flex-col gap-1">
-            <span className="text-2xs text-fg-2">Asked</span>
+            <span className="text-2xs text-fg-2">{ask ? `${ask.caller_agent} → ${name}` : 'Asked'}</span>
             <p className="border-l-2 border-line pl-3 text-sm whitespace-pre-wrap text-fg-1">{asked.prompt}</p>
           </div>
           {ask && <AskedSteps ask={ask} />}
           {why && <p className="text-fg-2">{why}</p>}
           {ask?.report && (
             <div className="flex flex-col gap-1">
-              <span className="text-2xs text-fg-2">Reported back</span>
+              <span className="text-2xs text-fg-2">
+                {name} → {ask.caller_agent} · Latest report
+              </span>
               <div className="border-l-2 border-line pl-3 text-sm text-fg-1">
                 <Markdown text={ask.report} />
               </div>

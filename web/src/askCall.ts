@@ -60,3 +60,16 @@ export function cloudOfCall(call: HistoryEntry): CloudCall | null {
     return null
   }
 }
+
+/** A direct message to another agent working in the same clone. */
+export function messageOfCall(call: HistoryEntry): { to: string; text: string } | null {
+  if (siltTool(call.tool?.name ?? call.text) !== 'silt_message') return null
+  const at = call.text.indexOf(' {')
+  if (at < 0) return null
+  try {
+    const { to, text } = JSON.parse(call.text.slice(at + 1))
+    return typeof to === 'string' && typeof text === 'string' ? { to, text } : null
+  } catch {
+    return null
+  }
+}

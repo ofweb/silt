@@ -1,0 +1,1 @@
+- The web UI keeps direct messages, [requests between agents](docs/guide/asking-agents.md) and previews of their latest reports visible in the calling thread after a turn ends.

@@ -37,7 +37,7 @@ Asking another agent counts as a command. Your agent's preset decides as it woul
 The asked agent runs at the same preset as its caller, or lower if a rule caps it. It never gets more than its caller.
 
 ## In the web UI
-- The call shows as a card in the caller's thread, led by the asked agent's mark, name and model. Opened, it says where the agent works and what it was asked, shows its steps as it takes them, then its report.
+- The caller’s thread shows who sent each request, a preview of the prompt and the latest report from the asked thread. These stay visible after the turn ends. Expand the card for the full messages, the checkout and the agent’s steps.
 - While it runs, it shows above the composer with **Stop**. Stopping the caller's turn stops what it asked too.
 - A thread's asks fold into one row under it in the sidebar: how many, whose, and whether one needs you, failed or is still working. Open it to list them, with the asked agent's mark; one that waits on you, and the one you have open, show even folded. Its page says who asked for it, and what you say there reaches the asked agent.
 

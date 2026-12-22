@@ -1,3 +1,4 @@
+import { messageOfCall } from './askCall'
 import { expect, test } from 'vitest'
 import type { AskView, HistoryEntry } from './api.generated'
 import { askFor, askOfCall, askedIn, siltTool } from './asks'
@@ -71,4 +72,13 @@ test('a call that asked another agent stands on its own, and finds its ask by it
 test('an asked thread knows which ask it answers', () => {
   expect(askedIn([ask({})], 'asked')?.caller).toBe('caller')
   expect(askedIn([ask({})], 'caller')).toBeUndefined()
+})
+
+test('direct messages stand alone when both the recipient and text are present', () => {
+  const input = { to: 'abc123', text: 'I will update the tests.\nPlease review.' }
+  const direct = call('mcp__silt__silt_message', input)
+  expect(messageOfCall(direct)).toEqual(input)
+  expect(tasked({ call: direct, result: null, images: [] }, NO_TASKS)).toBe(true)
+  expect(messageOfCall(call('silt_message', { text: 'Missing recipient' }))).toBeNull()
+  expect(messageOfCall(call('silt_cloud_send', input))).toBeNull()
 })

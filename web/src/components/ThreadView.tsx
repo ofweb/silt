@@ -91,9 +91,9 @@ import { RunningStrip, TaskCard } from './Tasks'
 import { ThreadLabelChips } from './ThreadLabels'
 import { AskCard, AskStrip, AskedNote } from './Asks'
 import { CloudAsks, CloudCard, CloudStrip } from './CloudCalls'
-import { cloudOfCall } from '../askCall'
+import { cloudOfCall, messageOfCall } from '../askCall'
 import { cloudCallFor, useCloudCalls } from '../cloudCalls'
-import { askFor, askOfCall, askedIn, useAsks } from '../asks'
+import { askOfCall, askedIn, useAsks } from '../asks'
 import { ResearchRunCard } from './ResearchCards'
 import { runsOfThread, runsToShow, useResearchRuns } from '../research'
 import { Avatar, Button, Counts, Dot, Icon, Input, Kbd, KeyValue, Popover, Skeleton, Tabs, buttonClass, cx, toast } from '../ui'
@@ -565,6 +565,18 @@ function StepCard({ step, ...props }: EntryProps & { step: ToolStep }) {
   const call = step.call!
   const asked = askOfCall(call)
   if (asked) return <AskCard step={step} thread={props.thread} asked={asked} />
+  const direct = messageOfCall(call)
+  if (direct) {
+    return (
+      <div className="rounded-md border border-line bg-elevated px-3 py-2 text-sm [overflow-wrap:anywhere]">
+        <p className="text-xs font-medium text-fg-2">Message to {direct.to}</p>
+        <p className="whitespace-pre-wrap">{direct.text}</p>
+        {step.result && (
+          <p className={cx('text-xs', step.result.outcome?.failed ? 'text-danger' : 'text-fg-2')}>{step.result.text}</p>
+        )}
+      </div>
+    )
+  }
   const called = cloudOfCall(call)
   if (called) return <CloudCard step={step} thread={props.thread} called={called} />
   if (proposedInCall(call)) return <ProposedServerStep step={step} thread={props.thread} />
@@ -1308,7 +1320,6 @@ const TranscriptRow = memo(function TranscriptRow({
 }: EntryProps & { row: Row; running?: boolean; last?: boolean; onUnfold?: () => void }) {
   const [summary, setSummary] = useState(false)
   const tasks = useContext(TasksContext)
-  const asks = useAsks()
   const cloudCalls = useCloudCalls()
   const grouping = useContext(TranscriptGrouping)
   const verbose = useContext(TranscriptDetail) === 'verbose'
@@ -1356,15 +1367,11 @@ const TranscriptRow = memo(function TranscriptRow({
   // Grouped by turn, a finished turn's work folds under one line, leaving its last reply showing (ADR 0049).
   const last = pieces.findLastIndex((piece) => piece.kind === 'entry' && piece.entry.kind === 'assistant')
   const folded = grouping === 'turn' && !running && (Boolean(row.turn) || turnsPending) && last >= 0 && pieces.length > 1
-  // A subagent or background command stays in sight while it runs; once done it folds with the rest of the work.
-  const runs = (piece: Piece) => {
+  // Keep exchanges between agents visible alongside the reply, even after both turns end.
+  const staysVisible = (piece: Piece) => {
     if (piece.kind !== 'step' || !tasked(piece.step, tasks)) return false
-    // An ask's call answers at once, while the asked agent works on: it runs as long as the ask does (ADR 0120).
-    if (askOfCall(piece.step.call!)) {
-      const ask = askFor(asks, props.thread, piece.step.call!)
-      return ask ? ask.state === 'running' : !piece.step.result
-    }
-    // So does a cloud call, while it waits for the person or its session works (ADR 0217).
+    if (askOfCall(piece.step.call!) || messageOfCall(piece.step.call!)) return true
+    // Keep a cloud call visible while it waits for the person or its session works (ADR 0217).
     if (cloudOfCall(piece.step.call!)) {
       const made = cloudCallFor(cloudCalls, props.thread, piece.step.call!)
       return made ? ['asking', 'starting', 'running'].includes(made.state) : !piece.step.result
@@ -1373,8 +1380,8 @@ const TranscriptRow = memo(function TranscriptRow({
     const task = id ? tasks.byCall.get(id) : undefined
     return task ? task.status === 'running' : !piece.step.result
   }
-  const work = folded ? pieces.filter((piece, index) => index !== last && !decided(piece) && !runs(piece)) : []
-  const reply = folded ? [...pieces.filter((piece) => decided(piece) || runs(piece)), pieces[last]] : []
+  const work = folded ? pieces.filter((piece, index) => index !== last && !decided(piece) && !staysVisible(piece)) : []
+  const reply = folded ? [...pieces.filter((piece) => decided(piece) || staysVisible(piece)), pieces[last]] : []
   const { wrote, since, carded, activity } =
     grouping === 'turn' && running ? sinceWrote(pieces, tasks) : { wrote: -1, since: [], carded: [], activity: [] }
   const final = row.entries[row.entries.length - 1]
@@ -1414,25 +1421,29 @@ const TranscriptRow = memo(function TranscriptRow({
         )}
         {folded ? (
           <>
-            <Fold
-              key={`${verbose}-${thoughts.times}`}
-              open={verbose || (thoughts.open && row.entries.some((entry) => entry.kind === 'thinking'))}
-              data-testid="worked"
-              className="group/worked text-xs text-fg-2"
-              summary={
-                <summary className="cursor-pointer list-none hover:text-fg-1 max-md:min-h-11">
-                  <Icon
-                    name="chevronRight"
-                    className="mr-1.5 inline h-3 w-3 align-[-1px] transition-transform group-open/worked:rotate-90"
-                  />
-                  <span className="text-fg-1">{worked ? `Worked for ${worked}` : 'Worked'}</span> ·{' '}
-                  {toolSummary(row.entries, false, 2)}
-                  {failedIn(row.entries) > 0 && <span className="text-danger"> · {failedIn(row.entries)} failed on the way</span>}
-                </summary>
-              }
-            >
-              <div className="mt-3 flex flex-col gap-3.5 border-l-2 border-line pl-3 text-sm text-fg-1">{work.map(drawn)}</div>
-            </Fold>
+            {work.length > 0 && (
+              <Fold
+                key={`${verbose}-${thoughts.times}`}
+                open={verbose || (thoughts.open && row.entries.some((entry) => entry.kind === 'thinking'))}
+                data-testid="worked"
+                className="group/worked text-xs text-fg-2"
+                summary={
+                  <summary className="cursor-pointer list-none hover:text-fg-1 max-md:min-h-11">
+                    <Icon
+                      name="chevronRight"
+                      className="mr-1.5 inline h-3 w-3 align-[-1px] transition-transform group-open/worked:rotate-90"
+                    />
+                    <span className="text-fg-1">{worked ? `Worked for ${worked}` : 'Worked'}</span> ·{' '}
+                    {toolSummary(row.entries, false, 2)}
+                    {failedIn(row.entries) > 0 && (
+                      <span className="text-danger"> · {failedIn(row.entries)} failed on the way</span>
+                    )}
+                  </summary>
+                }
+              >
+                <div className="mt-3 flex flex-col gap-3.5 border-l-2 border-line pl-3 text-sm text-fg-1">{work.map(drawn)}</div>
+              </Fold>
+            )}
             {reply.map(drawn)}
           </>
         ) : activity.length > 0 ? (

@@ -77,7 +77,7 @@ The agents already there hear that a new one started.
 
 Agents can then coordinate through two of Silt's tools:
 - `silt_agents` lists the other agents again.
-- `silt_message` sends one of them a message, such as which files it's about to change. A busy agent gets the message after its next tool call. One waiting for you gets it with your next prompt.
+- `silt_message` sends one of them a message, such as which files it's about to change. The sender’s thread shows the recipient, message and delivery status. A busy agent gets the message after its next tool call. One waiting for you gets it with your next prompt.
 
 Silt tells the agents that these messages come from another agent, not from you. Nothing is shown in your terminal. A second `silt claude` in a busy clone starts as usual.
 
