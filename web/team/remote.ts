@@ -45,11 +45,19 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function hasAsciiControl(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
 export function parseRemoteConfig(text: string): Config {
   const config: Config = new Map()
   try {
     for (const [repo, value] of Object.entries(object(JSON.parse(text)))) {
-      if (!repo || repo.length > 1024 || /[\u0000-\u001f\u007f]/.test(repo)) throw new Error()
+      if (!repo || repo.length > 1024 || hasAsciiControl(repo)) throw new Error()
       const machines = new Map<string, Machine>()
       for (const [alias, clone] of Object.entries(object(value))) {
         if (
@@ -62,7 +70,7 @@ export function parseRemoteConfig(text: string): Config {
             .split('/')
             .slice(1)
             .some((part) => !part || part === '.' || part === '..') ||
-          /[\u0000-\u001f\u007f]/.test(clone)
+          hasAsciiControl(clone)
         )
           throw new Error()
         machines.set(alias, { alias, clone })
