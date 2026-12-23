@@ -58,6 +58,7 @@ export interface Team {
   phase: Phase
   base: string
   candidate: string
+  delivery?: { branch: string; commit: string }
   started: number
   deadline: number
   reviewed: number
@@ -65,25 +66,25 @@ export interface Team {
   tasks: TeamTask[]
   attempts: Attempt[]
   decisions: Decision[]
-  documents: {path:string; revision:string; text:string}[]
-  events: {at:number; text:string; thread?:string}[]
+  documents: { path: string; revision: string; text: string }[]
+  events: { at: number; text: string; thread?: string }[]
   verification: string
   docsReview: string
   briefing: string
   problem: string
 }
 export type Action =
-  | {type:'save'; objective:Objective}
-  | {type:'plan'}
-  | {type:'approve'; tasks:PlanTask[]}
-  | {type:'pause'|'resume'|'stop'|'reviewed'|'refresh'|'verify'|'brief'|'complete'}
-  | {type:'claim'|'release'|'retry'; task:string}
-  | {type:'deliver'; task:string; commit:string; evidence:string}
-  | {type:'steer'; task:string; text:string}
-  | {type:'answer'; decision:string; text:string}
-  | {type:'ask'; task:string; text:string}
-  | {type:'extend'; minutes:number; attempts:number}
-  | {type:'checkpoint'; task:string; text:string}
+  | { type: 'save'; objective: Objective }
+  | { type: 'plan' }
+  | { type: 'approve'; tasks: PlanTask[] }
+  | { type: 'pause' | 'resume' | 'stop' | 'reviewed' | 'refresh' | 'verify' | 'brief' | 'complete' }
+  | { type: 'claim' | 'release' | 'retry'; task: string }
+  | { type: 'deliver'; task: string; commit: string; evidence: string }
+  | { type: 'steer'; task: string; text: string }
+  | { type: 'answer'; decision: string; text: string }
+  | { type: 'ask'; task: string; text: string }
+  | { type: 'extend'; minutes: number; attempts: number }
+  | { type: 'checkpoint'; task: string; text: string }
 export interface TeamView {
   team: Team | null
   machines: string[]
@@ -107,12 +108,13 @@ export interface Observation {
   error: string
 }
 export interface Runtime {
-  launch(request:Launch): Promise<string>
-  observe(run:Attempt): Promise<Observation>
-  steer(run:Attempt, text:string): Promise<void>
-  stop(run:Attempt): Promise<void>
-  integrate(team:Team): Promise<string>
-  documents(team:Team): Promise<Team['documents']>
-  save(team:Team): Promise<void>
+  launch(request: Launch): Promise<string>
+  observe(run: Attempt): Promise<Observation>
+  steer(run: Attempt, text: string): Promise<void>
+  stop(run: Attempt): Promise<void>
+  integrate(team: Team): Promise<string>
+  deliver?(team: Team): Promise<string>
+  documents(team: Team): Promise<Team['documents']>
+  save(team: Team): Promise<void>
   now(): number
 }
