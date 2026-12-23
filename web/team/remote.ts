@@ -4,7 +4,9 @@ import { homedir, userInfo } from 'node:os'
 import { isAbsolute, join, posix } from 'node:path'
 import type { Attempt, Observation, Runtime } from '../src/teamContract.ts'
 
-type Adapter = Pick<Runtime, 'launch' | 'observe' | 'steer' | 'stop'>
+type Adapter = Pick<Runtime, 'launch' | 'observe' | 'steer' | 'stop'> & {
+  recover(run: Attempt): Promise<string | null>
+}
 type Machine = { alias: string; clone: string }
 type Config = Map<string, Map<string, Machine>>
 
@@ -21,6 +23,7 @@ export class RemoteConnectionError extends Error {
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const THREAD = /^[0-9a-f]{32}$/
+const ORIGIN = /^[0-9a-f]{1,64}$/
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const MAX_CONFIG = 64 * 1024
 const MAX_OUTPUT = 4 * 1024 * 1024
@@ -196,9 +199,7 @@ const CHECK_BASE =
 test "$(git_check rev-parse --verify "$2^{commit}")" = "$2"
 `
 
-const CHECK_COMMIT =
-  CHECK_BASE +
-  `
+const CHECK_CHECKOUT = `
 common=$(git_check rev-parse --path-format=absolute --git-common-dir)
 checkout="$1/.silt/checkouts/$3"
 cd "$checkout"
@@ -206,6 +207,19 @@ test "$(pwd -P)" = "$checkout"
 test "$(git_check rev-parse --show-toplevel)" = "$checkout"
 test "$(git_check rev-parse --path-format=absolute --git-common-dir)" = "$common/silt/clones/$3.git"
 test "$(git_check config --local --get silt.ready)" = true
+`
+
+const CHECK_RECOVERY =
+  CHECK_BASE +
+  `
+test "$(git_check show-ref --verify --hash "refs/silt/threads/$3")" = "$2"
+` +
+  CHECK_CHECKOUT
+
+const CHECK_COMMIT =
+  CHECK_BASE +
+  CHECK_CHECKOUT +
+  `
 test "$(git_check rev-parse --verify 'HEAD^{commit}')" = "$4"
 git_check merge-base --is-ancestor "$2" "$4"
 `
@@ -295,7 +309,7 @@ export function makeRemoteAdapter(
       if (
         !SHA.test(request.base) ||
         !THREAD.test(request.id) ||
-        !/^[0-9a-f]{1,64}$/.test(request.origin) ||
+        !ORIGIN.test(request.origin) ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.agent) ||
         (request.preset !== 'auto' && request.preset !== 'ask_before_commands')
       )
@@ -338,6 +352,42 @@ export function makeRemoteAdapter(
         )
       ).trim()
       if (!THREAD.test(thread)) throw new Error('Remote launch did not return a thread ID')
+      return thread
+    },
+    async recover(run) {
+      if (!THREAD.test(run.id) || !SHA.test(run.base) || (run.thread && !THREAD.test(run.thread))) {
+        throw new Error('Invalid remote worker attempt')
+      }
+      const machine = target(run.machine, run.role)
+      const listing = await io.ssh(
+        machine.alias,
+        script(REMOTE_GIT + 'silt log --label "attempt=$2" --json\n', machine.clone, run.id),
+      )
+      let thread: string
+      try {
+        const matches: unknown = JSON.parse(listing)
+        if (!Array.isArray(matches)) throw new Error()
+        if (matches.length === 0) return null
+        if (matches.length !== 1) throw new Error()
+        const match = object(matches[0])
+        const labels = object(match.labels)
+        if (
+          typeof match.id !== 'string' ||
+          !THREAD.test(match.id) ||
+          (run.thread && match.id !== run.thread) ||
+          match.location !== 'here' ||
+          match.forked_from !== null ||
+          labels.attempt !== run.id ||
+          labels.role !== run.role ||
+          typeof labels.origin !== 'string' ||
+          !ORIGIN.test(labels.origin)
+        )
+          throw new Error()
+        thread = match.id
+      } catch {
+        throw new Error('Remote recovery did not find a unique, valid worker thread')
+      }
+      await io.ssh(machine.alias, script(CHECK_RECOVERY, machine.clone, run.base, thread))
       return thread
     },
     async observe(run) {

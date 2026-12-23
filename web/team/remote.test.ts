@@ -41,6 +41,13 @@ const run: Attempt = {
   result: '',
   error: '',
 }
+const pending = { ...run, thread: '', state: 'launching' } satisfies Attempt
+const logged = {
+  id: thread,
+  location: 'here',
+  forked_from: null,
+  labels: { attempt, role: 'worker', origin: launch.origin },
+}
 
 function fixture() {
   const calls: { kind: 'ssh' | 'git'; args: string[]; input?: string; ssh?: boolean }[] = []
@@ -52,6 +59,7 @@ function fixture() {
     recorded: commit,
     getUrl: '',
     disconnect: '',
+    listing: JSON.stringify([logged]),
     result,
   }
   const io: RemoteTransport = {
@@ -59,6 +67,7 @@ function fixture() {
       calls.push({ kind: 'ssh', args: [alias, cmd], input })
       if (state.disconnect && cmd.includes(state.disconnect)) throw new RemoteConnectionError()
       if (state.reject && cmd.includes(state.reject)) throw new Error('private command output')
+      if (cmd.includes('silt log --label')) return state.listing
       if (cmd.includes("'status'")) {
         return JSON.stringify({ thread, state: state.status, queued: state.queued, waiting_on_owner: state.waiting })
       }
@@ -151,6 +160,65 @@ test('missing base, unsafe identifiers and non-workers fail before dispatch', as
   state.reject = 'rev-parse'
   await assert.rejects(adapter.launch(launch), /exact configured base/)
   assert.equal(calls.length, 1)
+})
+
+test('recovers an uncertain launch from the configured clone without retrying the launch', async () => {
+  const { adapter, calls, state } = fixture()
+  state.disconnect = "'new'"
+  await assert.rejects(adapter.launch(launch), RemoteConnectionError)
+  state.disconnect = ''
+  state.listing = '[]'
+  assert.equal(await adapter.recover(pending), null)
+  state.listing = JSON.stringify([logged])
+  assert.equal(await adapter.recover(pending), thread)
+
+  const lookups = calls.filter(({ args }) => args[1].includes('silt log --label'))
+  assert.equal(lookups.length, 2)
+  for (const { args, input } of lookups) {
+    assert.equal(args[0], machine)
+    assert.ok(args[1].includes('silt log --label "attempt=$2" --json'))
+    assert.ok(args[1].endsWith(`'silt-team' '/srv/clone'\\''s team' '${attempt}'`))
+    assert.equal(input, undefined)
+  }
+  const validation = calls.at(-1)?.args[1] ?? ''
+  assert.match(validation, /show-ref --verify --hash "refs\/silt\/threads\/\$3"/)
+  assert.match(validation, /silt\.ready/)
+  assert.ok(validation.endsWith(`'${base}' '${thread}'`))
+  assert.equal(calls.filter(({ args }) => args[1].includes("'new'")).length, 1)
+  assert.ok(calls.every(({ kind }) => kind === 'ssh'))
+})
+
+test('rejects ambiguous or invalid remote recovery metadata before accepting a checkout', async () => {
+  for (const listing of [
+    'invalid JSON',
+    JSON.stringify([logged, { ...logged, id: '5'.repeat(32) }]),
+    JSON.stringify([{ ...logged, id: '../other-thread' }]),
+    JSON.stringify([{ ...logged, location: 'remote' }]),
+    JSON.stringify([{ ...logged, forked_from: '5'.repeat(32) }]),
+    ...[
+      { ...logged.labels, role: 'planner' },
+      { ...logged.labels, attempt: '5'.repeat(32) },
+      { ...logged.labels, origin: 'invalid' },
+    ].map((labels) => JSON.stringify([{ ...logged, labels }])),
+  ]) {
+    const { adapter, calls, state } = fixture()
+    state.listing = listing
+    await assert.rejects(adapter.recover(pending), /unique, valid worker thread/)
+    assert.equal(calls.length, 1)
+  }
+})
+
+test('propagates unavailable recovery and rejects a thread without the expected clone or base', async () => {
+  const { adapter, calls, state } = fixture()
+  await assert.rejects(adapter.recover({ ...pending, id: 'invalid' }), /Invalid remote worker attempt/)
+  await assert.rejects(adapter.recover({ ...pending, role: 'manager' }), /configured worker machine/)
+  assert.equal(calls.length, 0)
+  state.disconnect = 'silt log --label'
+  await assert.rejects(adapter.recover(pending), RemoteConnectionError)
+  state.disconnect = ''
+  state.reject = 'show-ref --verify'
+  await assert.rejects(adapter.recover(pending))
+  assert.ok(calls.every(({ args }) => !args[1].includes("'new'")))
 })
 
 test('permission blocks stay visible, and steer and stop use the existing thread', async () => {
