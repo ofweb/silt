@@ -19,6 +19,7 @@ export interface TeamTask extends PlanTask {
 export interface Attempt {
   id: string
   role: Role
+  inputs?: string[]
   task: string
   machine: string
   agent: string
@@ -76,6 +77,7 @@ export interface Team {
 export type Action =
   | { type: 'save'; objective: Objective }
   | { type: 'plan' }
+  | { type: 'abandon'; attempt: string }
   | { type: 'approve'; tasks: PlanTask[] }
   | { type: 'pause' | 'resume' | 'stop' | 'reviewed' | 'refresh' | 'verify' | 'brief' | 'complete' }
   | { type: 'claim' | 'release' | 'retry'; task: string }
@@ -109,11 +111,13 @@ export interface Observation {
 }
 export interface Runtime {
   launch(request: Launch): Promise<string>
+  recover?(run: Attempt): Promise<string | null>
   observe(run: Attempt): Promise<Observation>
   steer(run: Attempt, text: string): Promise<void>
   stop(run: Attempt): Promise<void>
   integrate(team: Team): Promise<string>
   deliver?(team: Team): Promise<string>
+  verifyDelivery?(team: Team): Promise<void>
   documents(team: Team): Promise<Team['documents']>
   save(team: Team): Promise<void>
   now(): number
