@@ -6,6 +6,7 @@ import type { Team, TeamTask } from '../src/teamContract.ts'
 
 const fullSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i
 const taskSlug = /^[a-zA-Z0-9_-]{1,40}$/
+const deliveryEventPrefix = 'Delivered candidate on '
 const inheritedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')))
 const gitEnv = {
   ...inheritedEnv,
@@ -50,9 +51,22 @@ function gitAt(cwd: string, env: NodeJS.ProcessEnv = {}) {
 
 type Git = ReturnType<typeof gitAt>
 
-function candidateRef(id: string): string {
+function checkedTeamId(id: string): string {
   if (!/^[0-9a-f]+$/.test(id)) throw new Error('The team ID must be lowercase hexadecimal.')
-  return `refs/silt/teams/${id}/candidate`
+  return id
+}
+
+function candidateRef(id: string): string {
+  return `refs/silt/teams/${checkedTeamId(id)}/candidate`
+}
+
+async function directRefSha(git: Git, ref: string): Promise<string | undefined> {
+  const { code, stdout } = await git(['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', ref])
+  if (code !== 0) throw new Error('Could not inspect the local Git refs.')
+  for (const line of stdout.split('\n')) {
+    const [name, sha, symbolicTarget] = line.split('\t')
+    if (name === ref && sha && fullSha.test(sha) && symbolicTarget === '') return sha
+  }
 }
 
 async function gitObjectFormat(git: Git) {
@@ -204,26 +218,48 @@ export async function deliver(team: Team): Promise<string> {
   const candidate = await requireCommit(git, team.candidate, shaLength, 'The verified candidate')
   if (!(await isAncestor(git, base, candidate))) throw new Error('The candidate must descend from the milestone base.')
 
-  async function directRefMatches(ref: string) {
-    const format = '%(refname)%09%(objectname)%09%(symref)'
-    const { code, stdout } = await git(['for-each-ref', `--format=${format}`, ref])
-    return code === 0 && stdout.split('\n').includes(`${ref}\t${candidate}\t`)
-  }
-
-  const branch = `delivery/${team.id}`
-  const branchRef = `refs/heads/${branch}`
   const pinError =
     'The verified candidate must match the saved candidate ref. Integrate and verify the current candidate before delivery.'
-  if (!(await directRefMatches(recoveryRef))) throw new Error(pinError)
+  if ((await directRefSha(git, recoveryRef)) !== candidate) throw new Error(pinError)
 
+  const initialBranch = `delivery/${team.id}`
+  const initialRef = `refs/heads/${initialBranch}`
+  let branch = initialBranch
+  let verifyInitialRef = ''
+  if (team.events.some(({ text }) => text === deliveryEventPrefix + initialBranch)) {
+    const initialSha = await directRefSha(git, initialRef)
+    if (!initialSha) throw new Error(`The recorded delivery branch ${initialBranch} must exist as a direct local branch.`)
+    if (initialSha !== candidate) {
+      branch = `${initialBranch}-${candidate}`
+      verifyInitialRef = `verify ${initialRef} ${initialSha}\n`
+    }
+  }
+
+  const branchRef = `refs/heads/${branch}`
   const update = (operation: 'create' | 'verify') =>
     git(
       ['update-ref', '--no-deref', '--stdin'],
       {},
-      `verify ${recoveryRef} ${candidate}\n${operation} ${branchRef} ${candidate}\n`,
+      `verify ${recoveryRef} ${candidate}\n${verifyInitialRef}${operation} ${branchRef} ${candidate}\n`,
     )
   if ((await update('create')).code === 0) return branch
-  if ((await directRefMatches(branchRef)) && (await update('verify')).code === 0) return branch
-  if (!(await directRefMatches(recoveryRef))) throw new Error(pinError)
+  if ((await directRefSha(git, branchRef)) === candidate && (await update('verify')).code === 0) return branch
+  if ((await directRefSha(git, recoveryRef)) !== candidate) throw new Error(pinError)
   throw new Error(`Could not create ${branch}. Check ref permissions and whether the branch name is already in use.`)
+}
+
+export async function verifyDelivery(team: Team): Promise<void> {
+  const initialBranch = `delivery/${checkedTeamId(team.id)}`
+  const event = team.events.findLast(({ text }) => text.startsWith(deliveryEventPrefix))
+  if (!event) throw new Error('No delivery branch is recorded for this milestone.')
+  const branch = event.text.slice(deliveryEventPrefix.length)
+  const git = gitAt(team.clone)
+  const shaLength = (await gitObjectFormat(git)) === 'sha1' ? 40 : 64
+  const candidate = await requireCommit(git, team.candidate, shaLength, 'The delivered candidate')
+  if (branch !== initialBranch && branch !== `${initialBranch}-${candidate}`) {
+    throw new Error('The recorded delivery branch name does not match this team and candidate.')
+  }
+  if ((await directRefSha(git, `refs/heads/${branch}`)) !== candidate) {
+    throw new Error(`The recorded delivery branch ${branch} must point directly to the delivered candidate.`)
+  }
 }

@@ -5,7 +5,7 @@ import { devNull, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Attempt, Team, TeamTask } from '../src/teamContract.ts'
-import { deliver, head, integrate } from './git.ts'
+import { deliver, head, integrate, verifyDelivery } from './git.ts'
 
 const ref = 'refs/silt/teams/abc123/candidate'
 const deliveryRef = 'refs/heads/delivery/abc123'
@@ -284,6 +284,64 @@ test('preserves delivery branches that already point at another commit or ref', 
   git('update-ref', '-d', deliveryRef)
   git('symbolic-ref', deliveryRef, 'refs/heads/main')
   await assert.rejects(deliver(team), /branch name is already in use/)
+  assert.equal(git('symbolic-ref', deliveryRef), 'refs/heads/main')
+  assert.equal(git('rev-parse', 'refs/heads/main'), candidate)
+})
+
+test('creates a deterministic follow-up branch after the initial delivery is recorded', async (t) => {
+  const { git, team, commit } = await fixture(t)
+  const first = await commit('delivered.txt', 'first\n')
+  team.tasks = [task('delivered', first, [], 'verified')]
+  recordVerification(team, await integrate(team))
+  const initialBranch = await deliver(team)
+  assert.equal(initialBranch, 'delivery/abc123')
+
+  const next = await commit('delivered.txt', 'follow-up\n')
+  team.tasks[0].commit = next
+  recordVerification(team, await integrate(team))
+  const branch = `delivery/abc123-${next}`
+  const branchRef = `refs/heads/${branch}`
+  await assert.rejects(deliver(team), /branch name is already in use/)
+  assert.equal(git('for-each-ref', branchRef), '')
+
+  team.events.push({ at: 1, text: `Delivered candidate on ${initialBranch}` })
+  await assert.rejects(verifyDelivery(team), /must point directly to the delivered candidate/)
+  git('update-ref', branchRef, first)
+  await assert.rejects(deliver(team), /branch name is already in use/)
+  assert.equal(git('rev-parse', branchRef), first)
+  git('update-ref', '-d', branchRef)
+
+  assert.deepEqual(await Promise.all([deliver(team), deliver(team)]), [branch, branch])
+  team.events.push({ at: 2, text: `Delivered candidate on ${branch}` })
+  team.events.push({ at: 3, text: 'Milestone reviewed.' })
+  await verifyDelivery(team)
+  assert.equal(await deliver(team), branch)
+  assert.equal(git('rev-parse', deliveryRef), first)
+  assert.equal(git('rev-parse', branchRef), next)
+})
+
+test('checks the latest recorded delivery branch without repairing stale or symbolic refs', async (t) => {
+  const { git, base, team, commit } = await fixture(t)
+  const candidate = await commit('delivered.txt', 'ready\n')
+  team.tasks = [task('delivered', candidate, [], 'verified')]
+  recordVerification(team, await integrate(team))
+  const branch = await deliver(team)
+  await assert.rejects(verifyDelivery(team), /No delivery branch is recorded/)
+  team.events.push({ at: 1, text: `Delivered candidate on ${branch}` })
+  await verifyDelivery(team)
+
+  team.events.push({ at: 2, text: `Delivered candidate on ${branch}-${base}` })
+  await assert.rejects(verifyDelivery(team), /name does not match this team and candidate/)
+  team.events.pop()
+  git('update-ref', deliveryRef, base)
+  await assert.rejects(verifyDelivery(team), /must point directly to the delivered candidate/)
+  assert.equal(git('rev-parse', deliveryRef), base)
+
+  git('update-ref', '-d', deliveryRef)
+  await assert.rejects(verifyDelivery(team), /must point directly to the delivered candidate/)
+  assert.equal(git('for-each-ref', deliveryRef), '')
+  git('symbolic-ref', deliveryRef, 'refs/heads/main')
+  await assert.rejects(verifyDelivery(team), /must point directly to the delivered candidate/)
   assert.equal(git('symbolic-ref', deliveryRef), 'refs/heads/main')
   assert.equal(git('rev-parse', 'refs/heads/main'), candidate)
 })
