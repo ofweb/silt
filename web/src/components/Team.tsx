@@ -133,7 +133,7 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
   const runControls = ['planning', 'running', 'paused', 'review'].includes(team.phase)
   const proposal = team.attempts.findLast((run) => run.role === 'planner')?.id ?? team.plan
   const done = team.tasks.filter(delivered).length
-  const mergeFailed = !team.candidate && team.problem === 'Could not assemble the candidate from delivered commits'
+  const mergeFailed = !team.candidate && team.problem.startsWith('Could not assemble the candidate from delivered commits')
   const reviewFirst = team.phase === 'review' || team.phase === 'complete' || team.decisions.some((decision) => !decision.answer)
   const review = (
     <TeamReview
@@ -599,7 +599,8 @@ function planProblem(tasks: PlanTask[], machines: string[]) {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   if (byId.size !== tasks.length) return 'Use a different ID for each task.'
   for (const task of tasks) {
-    if (!/^[A-Za-z0-9_-]{1,40}$/.test(task.id)) return 'Use 1–40 letters, numbers, hyphens or underscores for each task ID.'
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(task.id))
+      return 'Use 1–40 letters, numbers, hyphens or underscores and start each ID with a letter or number.'
     if (!task.title || !task.instructions) return `Enter a title and instructions for ${task.id}.`
     if (!machines.includes(task.machine)) return `Select an available machine for ${task.id}.`
     const unknown = task.depends.find((id) => !byId.has(id))
@@ -845,7 +846,7 @@ function AttemptLine({ run, label }: { run: Attempt; label?: string }) {
         <span className="min-w-0 wrap-anywhere text-fg-2">
           {[run.role, run.task, run.machine, run.agent].filter(Boolean).join(' · ')}
         </span>
-        {run.thread && (
+        {run.thread && run.machine === 'local' && (
           <Link className="text-accent-fg underline" to="/t/$id" params={{ id: run.thread }}>
             {label ?? `Open ${run.role} attempt ${short(run.thread)}`}
           </Link>
@@ -855,6 +856,16 @@ function AttemptLine({ run, label }: { run: Attempt; label?: string }) {
         {run.started > 0 && `Started ${timestamp(run.started)}`}
         {run.updated > run.started && ` · Updated ${timestamp(run.updated)}`}
       </p>
+      {run.machine !== 'local' && run.thread && (
+        <p className="wrap-anywhere">
+          Remote thread <code>{run.thread}</code>
+        </p>
+      )}
+      {!run.thread && (
+        <p className="wrap-anywhere">
+          Attempt <code>{run.id}</code>
+        </p>
+      )}
       {run.error && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-danger">{run.error}</p>}
     </div>
   )
@@ -901,7 +912,7 @@ function AbandonAttempt({ run, busy, send }: { run: Attempt; busy: boolean; send
 }
 
 function Activity({ team, busy, send }: { team: Team; busy: boolean; send: Send }) {
-  if (!team.attempts.length && !team.events.length) return null
+  if (!team.attempts.length) return null
   return (
     <section className={`${card} flex flex-col gap-4`} aria-label="Delivery activity">
       {team.attempts.length > 0 && (
@@ -915,27 +926,6 @@ function Activity({ team, busy, send }: { team: Team; busy: boolean; send: Send 
                   <AbandonAttempt run={run} busy={busy} send={send} />
                 )}
                 {run.result && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-xs text-fg-2">{run.result}</p>}
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
-      {team.events.length > 0 && (
-        <details>
-          <summary className="cursor-pointer font-medium">Milestone history</summary>
-          <ol className="mt-2 flex flex-col gap-2 text-xs text-fg-2">
-            {[...team.events].reverse().map(({ at, text, thread }, index) => (
-              <li key={`${at}-${index}`} className="wrap-anywhere">
-                <time dateTime={new Date(at).toISOString()}>{timestamp(at)}</time> · {text}
-                {thread && (
-                  <>
-                    {' '}
-                    ·{' '}
-                    <Link className="text-accent-fg underline" to="/t/$id" params={{ id: thread }}>
-                      Open thread
-                    </Link>
-                  </>
-                )}
               </li>
             ))}
           </ol>

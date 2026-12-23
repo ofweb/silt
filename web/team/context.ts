@@ -4,7 +4,7 @@ import type { Attempt, PlanTask, Role, Team } from '../src/teamContract.ts'
 
 const exec = promisify(execFile)
 const revisionPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
-const taskIdPattern = /^[a-zA-Z0-9_-]{1,40}$/
+const taskIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/
 const maxBlob = 64 * 1024
 const maxExcerpt = 3_000
 const maxDocuments = 15
@@ -166,7 +166,7 @@ export async function documents(team: Team): Promise<Team['documents']> {
 const roleInstructions: Record<Role, string> = {
   planner: `Review existing work at the assigned revision first. Identify what already satisfies the milestone and propose only the remaining work. Ask the human a focused question if a material uncertainty prevents a sound plan. Each editable task needs clear acceptance checks, a unique 1–40 character slug, and dependency IDs from the same plan. Use machine "local" by default. Submit a complete proposal for human approval.`,
   worker: `Work on the assigned task in your isolated checkout. Check its dependency revisions, checkpoint, answered decisions, and prior verification findings. Follow repository conventions, run the required checks, and sign off the local commit where required. Report the full commit SHA. In summary, give concrete evidence of what changed and which checks ran. If blocked, ask one focused question instead of claiming delivery.`,
-  verifier: `Independently run the repository-required tests against the assembled candidate. Compare it with the milestone base and review code quality, regressions, combined behavior, and documentation against the original criteria and limits. Escalate design conflicts to the human with a focused question and keep the approved scope intact. For a verification result, map each criterion to concrete evidence in summary and report any failed, skipped, or inconclusive checks. Set passed to false for material issues, including missing documentation, or when required checks cannot establish a pass. Give the correction worker specific findings with file links and expected behavior. In docsReview, link affected files or headings and recommend the specific documentation diff, or explain why no documentation change is needed. Leave closure to the human.`,
+  verifier: `Independently run the repository-required tests against the assembled candidate. Do not edit the implementation or switch revisions. Leave the checkout clean, with build outputs in ignored or temporary directories. Compare it with the milestone base and review code quality, regressions, combined behavior, and documentation against the original criteria and limits. Escalate design conflicts to the human with a focused question and keep the approved scope intact. For a verification result, map each criterion to concrete evidence in summary and report any failed, skipped, or inconclusive checks. Set passed to false for material issues, including missing documentation, or when required checks cannot establish a pass. Give the correction worker specific findings with file links and expected behavior. In docsReview, link affected files or headings and recommend the specific documentation diff, or explain why no documentation change is needed. Leave closure to the human.`,
   manager: `Write a short morning briefing in summary. Include progress against the original criteria, delivered revisions and verification status, current blockers, and the next decisions or review actions for the human. Base claims on the supplied record.`,
 }
 

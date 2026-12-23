@@ -18,15 +18,6 @@ const correctionEvent = 'Queued an automated correction'
 const deliveryProblem = 'Could not create the local delivery branch'
 const deliveryCheckProblem = 'Could not verify the local delivery branch at the recorded commit'
 
-type DeliveryTeam = Team & { delivery?: { branch: string; commit: string } }
-type EngineRuntime = Runtime & {
-  deliver?(team: Team): Promise<string>
-  recover?(run: Attempt): Promise<string | null>
-  verifyDelivery?(team: Team): Promise<void>
-}
-type EngineAttempt = Attempt & { inputs?: string[] }
-type EngineAction = Action | { type: 'abandon'; attempt: string }
-
 function requireThat(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
@@ -171,7 +162,7 @@ function recordStop(run: Attempt, status: string) {
   run.error = [isStale(run) ? `${stale}.` : '', run.error.includes(uncertain) ? uncertain : '', status].filter(Boolean).join(' ')
 }
 
-function invalidate(team: DeliveryTeam, clearCandidate: boolean) {
+function invalidate(team: Team, clearCandidate: boolean) {
   delete team.delivery
   if (clearCandidate) team.candidate = ''
   team.verification = ''
@@ -253,7 +244,7 @@ async function uncertainLaunch(team: Team, runtime: Runtime, run: Attempt) {
   await runtime.save(team)
 }
 
-async function recoverLaunch(team: Team, runtime: EngineRuntime, run: Attempt): Promise<boolean> {
+async function recoverLaunch(team: Team, runtime: Runtime, run: Attempt): Promise<boolean> {
   const thread = await runtime.recover?.(run)
   if (thread === null || thread === undefined) return false
   requireThat(typeof thread === 'string' && thread.trim(), 'Invalid recovered thread ID')
@@ -278,7 +269,7 @@ async function launch(team: Team, runtime: Runtime, role: Role, base: string, ta
   checkLaunch(team, runtime)
   requireThat(sha.test(base), 'A full Git SHA is required to launch')
   const started = runtime.now()
-  const run: EngineAttempt = {
+  const run: Attempt = {
     id: randomBytes(16).toString('hex'),
     role,
     task: task?.id ?? '',
@@ -550,7 +541,7 @@ async function assemble(team: Team, runtime: Runtime) {
   await runtime.save(team)
 }
 
-async function deliverCandidate(team: DeliveryTeam, runtime: EngineRuntime) {
+async function deliverCandidate(team: Team, runtime: Runtime) {
   if (team.delivery?.commit === team.candidate && team.delivery.branch) return true
   if (!runtime.deliver) {
     await problem(team, runtime, 'Local branch delivery is unavailable')
@@ -604,7 +595,7 @@ ${team.docsReview}`
   await runtime.save(team)
 }
 
-export async function step(team: DeliveryTeam, runtime: EngineRuntime): Promise<void> {
+export async function step(team: Team, runtime: Runtime): Promise<void> {
   if (team.phase === 'complete') return
   await enforceDeadline(team, runtime)
   for (const run of team.attempts.filter(unresolved)) {
@@ -675,7 +666,7 @@ function resetTask(team: Team, task: TeamTask, stage: 'ready' | 'human') {
   if (delivered(task)) {
     const uses = new Map<string, string[]>()
     for (const item of team.tasks) {
-      const attempt: EngineAttempt | undefined = team.attempts.findLast((run) => run.role === 'worker' && run.task === item.id)
+      const attempt: Attempt | undefined = team.attempts.findLast((run) => run.role === 'worker' && run.task === item.id)
       if (attempt?.inputs && (active(attempt) || unresolved(attempt) || (delivered(item) && attempt.state === 'finished'))) {
         uses.set(item.id, attempt.inputs)
       }
@@ -708,7 +699,7 @@ function resetTask(team: Team, task: TeamTask, stage: 'ready' | 'human') {
   task.commit = ''
 }
 
-async function checkDelivery(team: DeliveryTeam, runtime: EngineRuntime) {
+async function checkDelivery(team: Team, runtime: Runtime) {
   try {
     await runtime.verifyDelivery?.(team)
   } catch {
@@ -721,7 +712,7 @@ async function checkDelivery(team: DeliveryTeam, runtime: EngineRuntime) {
   if (team.problem === deliveryCheckProblem) team.problem = ''
 }
 
-export async function act(team: DeliveryTeam, action: EngineAction, runtime: EngineRuntime): Promise<void> {
+export async function act(team: Team, action: Action, runtime: Runtime): Promise<void> {
   requireThat(action && typeof action === 'object', 'Invalid action')
   requireThat(team.phase !== 'complete', 'The milestone is complete')
   let message: string

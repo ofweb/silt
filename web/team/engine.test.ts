@@ -44,7 +44,7 @@ const spec = (id: string, depends: string[] = []): PlanTask => ({
 })
 
 function fixture(maxAttempts = 20) {
-  const team: Team & { delivery?: { branch: string; commit: string } } = {
+  const team: Team = {
     id: 'a'.repeat(32),
     repo: '/repo',
     clone: '/clone',
@@ -98,11 +98,7 @@ function fixture(maxAttempts = 20) {
     snapshots: [] as Team[],
   }
   const results = new Map<string, Observation>()
-  const runtime: Runtime & {
-    deliver(team: Team): Promise<string>
-    recover(run: Attempt): Promise<string | null>
-    verifyDelivery(team: Team): Promise<void>
-  } = {
+  const runtime: Required<Runtime> = {
     now: () => control.now,
     async save(value) {
       value.rev++

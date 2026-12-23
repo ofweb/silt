@@ -245,7 +245,7 @@ test.each(['claim', 'retry'] as const)('can %s a delivered task when candidate a
   const failed: Team = {
     ...original,
     phase: 'running',
-    problem: 'Could not assemble the candidate from delivered commits',
+    problem: 'Could not assemble the candidate from delivered commits: Git conflict in task fix',
     tasks: [{ ...task, stage: 'delivered', commit: 'b'.repeat(40) }],
   }
   const { posts } = open(failed, (action) => {
