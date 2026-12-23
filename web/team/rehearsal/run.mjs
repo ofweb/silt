@@ -7,12 +7,19 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 
 const exec = promisify(execFile)
 const webSource = fileURLToPath(new URL('../..', import.meta.url))
 const fixtureSource = fileURLToPath(new URL('.', import.meta.url))
 const marker = 'Delivered by the rehearsal worker.\n'
+const wrongMarker = 'Wrong rehearsal marker.\n'
+const correctionFeedback = `delivery.txt has the wrong contents. Replace them with: ${marker.trimEnd()}`
+const { values } = parseArgs({ options: { correction: { type: 'boolean', default: false } } })
+const correction = values.correction
+const expectedRoles = correction
+  ? ['planner', 'worker', 'verifier', 'worker', 'verifier', 'manager']
+  : ['planner', 'worker', 'verifier', 'manager']
 const sha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const abort = new AbortController()
 
@@ -166,6 +173,8 @@ async function rehearse(root) {
           REHEARSAL_REPO: repoPath,
           REHEARSAL_BASE: base,
           REHEARSAL_RUNS: runs,
+          REHEARSAL_WRONG_MARKER: correction ? wrongMarker : '',
+          REHEARSAL_CORRECTION_FEEDBACK: correctionFeedback,
         },
       })),
     ),
@@ -245,7 +254,7 @@ async function rehearse(root) {
         preset: 'ask_before_commands',
         concurrency: 1,
         minutes: 5,
-        maxAttempts: 4,
+        maxAttempts: expectedRoles.length,
       },
     })
     assert.equal(team.phase, 'draft')
@@ -282,6 +291,19 @@ async function rehearse(root) {
       machine,
     }))
     await act(restored.team, { type: 'approve', tasks })
+    let rejectedBase
+    if (correction) {
+      const rejected = await waitFor('the first verification', ({ attempts }) =>
+        attempts.some(({ role, state }) => role === 'verifier' && state === 'finished'),
+      )
+      const verifier = rejected.attempts.find(({ role }) => role === 'verifier')
+      rejectedBase = verifier.base
+      assert.equal(verifier.result, correctionFeedback)
+      assert.notEqual(rejected.delivery?.commit, rejectedBase)
+      assert.equal(await git('show', `${rejectedBase}:delivery.txt`), wrongMarker.trimEnd())
+      assert.equal(await git('for-each-ref', `--points-at=${rejectedBase}`, 'refs/heads'), '')
+      console.log('The verifier rejected the first candidate. No branch points to it.')
+    }
     team = await waitFor(
       'verification and a delivery branch',
       ({ candidate, verification, delivery, attempts }) =>
@@ -299,6 +321,16 @@ async function rehearse(root) {
     await git('merge-base', '--is-ancestor', team.tasks[0].commit, team.candidate)
     assert.equal(await git('show', `${team.candidate}:delivery.txt`), marker.trimEnd())
     assert.equal(team.docsReview, 'No documentation changes needed.')
+    assert.equal(team.tasks.length, correction ? 2 : 1)
+    if (correction) {
+      const [original, fix] = team.tasks
+      assert.deepEqual(fix.depends, [original.id])
+      assert.ok(fix.instructions.includes(correctionFeedback))
+      const fixRun = team.attempts.find(({ task, role }) => role === 'worker' && task === fix.id)
+      assert.equal(fixRun?.base, rejectedBase)
+      assert.equal(await git('rev-parse', `${fix.commit}^`), rejectedBase)
+      await git('merge-base', '--is-ancestor', fix.commit, team.candidate)
+    }
     console.log('Worker commit imported and verified. The local delivery branch points to the candidate.')
 
     team = await waitFor(
@@ -310,16 +342,25 @@ async function rehearse(root) {
     team = await act(team, { type: 'complete' })
     assert.equal(team.phase, 'complete')
     assert.equal((await read()).team?.phase, 'complete')
-    assert.deepEqual(team.attempts.map(({ role }) => role).sort(), ['manager', 'planner', 'verifier', 'worker'])
-    assert.equal(new Set(team.attempts.map(({ id }) => id)).size, 4)
-    assert.equal(new Set(team.attempts.map(({ thread }) => thread)).size, 4)
+    assert.deepEqual(
+      team.attempts.map(({ role }) => role),
+      expectedRoles,
+    )
+    assert.equal(new Set(team.attempts.map(({ id }) => id)).size, expectedRoles.length)
+    assert.equal(new Set(team.attempts.map(({ thread }) => thread)).size, expectedRoles.length)
 
     const receipts = (await readFile(runs, 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
-    assert.deepEqual(receipts.map(({ role }) => role).sort(), ['manager', 'planner', 'verifier', 'worker'])
-    assert.equal(receipts.find(({ role }) => role === 'verifier').base, team.candidate)
+    assert.deepEqual(
+      receipts.map(({ role }) => role),
+      expectedRoles,
+    )
+    assert.deepEqual(
+      receipts.filter(({ role }) => role === 'verifier').map(({ base }) => base),
+      correction ? [rejectedBase, team.candidate] : [team.candidate],
+    )
     assert.equal(await git('rev-parse', 'HEAD'), base)
     assert.equal(await git('symbolic-ref', 'HEAD'), 'refs/heads/main')
     assert.equal(await status(), '')

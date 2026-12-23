@@ -11,6 +11,8 @@ const task = {
   machine: 'local',
 }
 const marker = 'Delivered by the rehearsal worker.\n'
+const wrongMarker = process.env.REHEARSAL_WRONG_MARKER
+const feedback = process.env.REHEARSAL_CORRECTION_FEEDBACK
 const sessions = new Map()
 const modes = ['code', 'plan'].map((id) => ({ id, name: id === 'plan' ? 'Plan' : 'Code' }))
 
@@ -52,11 +54,21 @@ function result(session, prompt) {
     case 'planner':
       if (session.mode !== 'plan') throw new Error('Planner did not enter Plan mode')
       return { summary: 'One offline delivery task.', tasks: [task] }
-    case 'worker':
-      if (session.mode === 'plan' || base !== process.env.REHEARSAL_BASE || !text.includes(task.instructions)) {
-        throw new Error('Wrong worker mode, base, or assignment')
+    case 'worker': {
+      if (session.mode === 'plan') throw new Error('Worker is in Plan mode')
+      const file = join(cwd, 'delivery.txt')
+      const correcting = base !== process.env.REHEARSAL_BASE
+      if (correcting) {
+        if (!wrongMarker || !feedback || !text.includes(feedback) || readFileSync(file, 'utf8') !== wrongMarker) {
+          throw new Error('Correction worker needs the rejected file and specific verifier feedback')
+        }
+        if (git(process.env.REHEARSAL_REPO, 'for-each-ref', '--format=%(refname)', 'refs/heads') !== 'refs/heads/main') {
+          throw new Error('A branch was created before the correction')
+        }
+      } else if (!text.includes(task.instructions)) {
+        throw new Error('Missing initial worker assignment')
       }
-      writeFileSync(join(cwd, 'delivery.txt'), marker, { flag: 'wx' })
+      writeFileSync(file, correcting ? marker : wrongMarker || marker, { flag: correcting ? 'w' : 'wx' })
       git(cwd, 'add', '--', 'delivery.txt')
       git(
         cwd,
@@ -69,10 +81,11 @@ function result(session, prompt) {
         'test: deliver rehearsal marker',
       )
       return { summary: 'Committed the rehearsal marker.', commit: git(cwd, 'rev-parse', 'HEAD') }
+    }
     case 'verifier': {
       const passed = readFileSync(join(cwd, 'delivery.txt'), 'utf8') === marker
       return {
-        summary: 'Checked the rehearsal marker.',
+        summary: passed ? 'Checked the rehearsal marker.' : feedback,
         passed,
         docsReview: 'No documentation changes needed.',
       }

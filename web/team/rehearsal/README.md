@@ -20,3 +20,17 @@ verifier checks that file in the candidate checkout. The script checks the
 delivery branch, waits for the manager briefing, records human review, and
 closes the milestone. It checks that each role ran once and that the fixture
 user's branch, HEAD, and working tree stayed the same.
+
+## Correction scenario
+
+Run from `web/`.
+
+```sh
+node team/rehearsal/run.mjs --correction
+```
+
+The first worker writes the wrong marker. The verifier rejects that candidate
+and tells the next worker what to fix. The rehearsal checks that delivery
+creates no branch for the rejected candidate and that exactly one correction
+task runs. A fresh verifier checks the corrected file before the delivery
+branch appears. This scenario uses six attempts. The default uses four.
