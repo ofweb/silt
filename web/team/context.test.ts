@@ -249,7 +249,7 @@ test('preserves every applicable decision and rejects an over-budget decision re
 })
 
 test('parses the explicit final fenced result and bare results for each role', () => {
-  const task = { id: '_Setup--', title: 'Focus utilities', instructions: 'Add and test the shared helpers.', depends: [] }
+  const task = { id: 'Setup_--', title: 'Focus utilities', instructions: 'Add and test the shared helpers.', depends: [] }
   assert.deepEqual(
     parseResult(
       'planner',
@@ -302,6 +302,7 @@ test('rejects malformed, ambiguous, and invalid claims', () => {
     assert.throws(() => parseResult('verifier', payload), /Invalid agent result/)
   for (const tasks of [
     [{ ...task, id: '../focus' }],
+    [{ ...task, id: '_Setup--' }],
     [{ ...task, depends: ['missing'] }],
     [task, task],
     [
