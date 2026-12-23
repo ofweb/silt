@@ -121,9 +121,8 @@ test('shows changes since the last review and links only local threads in histor
   expect(within(entries[1]).queryByRole('link')).toBeNull()
   expect(within(history).getAllByText('New')).toHaveLength(2)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }))
   fireEvent.click(screen.getByRole('button', { name: 'Request fresh briefing' }))
-  expect(act.mock.calls).toEqual([[{ type: 'reviewed' }], [{ type: 'brief' }]])
+  expect(act).toHaveBeenCalledExactlyOnceWith({ type: 'brief' })
 })
 
 test('asks a milestone or task decision and preserves an answer on failure', async () => {
@@ -204,16 +203,23 @@ test('shows candidate and delivery evidence and closes only after review and con
   expect(review).toBeDisabled()
 
   const delivered = { ...verified, delivery }
-  rerender(<TeamReview team={delivered} act={act} busy={false} />)
+  const decision = { id: 'release', task: task.id, question: 'Can we ship?', answer: '', created: 300 }
+  rerender(<TeamReview team={{ ...delivered, decisions: [decision] }} act={act} busy={false} />)
   expect(screen.getByText(delivery.branch)).toBeVisible()
   expect(screen.getByText(delivery.commit)).toBeVisible()
   expect(screen.getByText(candidate)).toBeVisible()
   expect(close).toBeDisabled()
+  expect(review).toBeDisabled()
+
+  rerender(<TeamReview team={{ ...delivered, decisions: [{ ...decision, answer: 'Yes' }] }} act={act} busy={false} />)
+  expect(review).toBeEnabled()
   fireEvent.click(review)
   expect(act).toHaveBeenLastCalledWith({ type: 'reviewed' })
 
   rerender(<TeamReview team={{ ...delivered, reviewed: 500, attempts: [attempt()] }} act={act} busy={false} />)
   expect(close).toBeDisabled()
+  expect(review).toBeDisabled()
+  fireEvent.click(review)
   rerender(<TeamReview team={{ ...delivered, reviewed: 500 }} act={act} busy={false} />)
   fireEvent.click(close)
   expect(act).toHaveBeenCalledTimes(2)
@@ -223,6 +229,66 @@ test('shows candidate and delivery evidence and closes only after review and con
   fireEvent.click(screen.getByText('Confirm close', { selector: 'button' }))
   expect(act).toHaveBeenLastCalledWith({ type: 'complete' })
   expect(screen.queryByText('Confirm close', { selector: 'button' })).toBeNull()
+})
+
+test('retries failed verification while running once a candidate exists and all tasks are delivered', () => {
+  const act = action()
+  const failed = attempt({ role: 'verifier', state: 'failed' })
+  const team = milestone({
+    phase: 'running',
+    tasks: [{ ...task, stage: 'delivered', commit: candidate }],
+    attempts: [failed],
+  })
+  const retry = () => screen.queryByRole('button', { name: 'Retry verification' })
+  const { rerender } = render(<TeamReview team={{ ...team, candidate: '' }} act={act} busy={false} />)
+  expect(retry()).toBeNull()
+  rerender(<TeamReview team={{ ...team, tasks: [task] }} act={act} busy={false} />)
+  expect(retry()).toBeNull()
+  rerender(<TeamReview team={{ ...team, attempts: [failed, { ...failed, id: 'b', state: 'waiting' }] }} act={act} busy={false} />)
+  expect(retry()).toBeDisabled()
+  rerender(<TeamReview team={team} act={act} busy={false} />)
+  expect(act).not.toHaveBeenCalled()
+  fireEvent.click(retry()!)
+  expect(act).toHaveBeenCalledExactlyOnceWith({ type: 'verify' })
+})
+
+test('copies the full delivered branch and revision from the briefing', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    const act = action()
+    const team = { ...milestone({ phase: 'complete' }), delivery }
+    render(<TeamReview team={team} act={act} busy={false} />)
+    const briefing = screen.getByRole('region', { name: 'Morning briefing' })
+    const localDelivery = within(briefing).getByRole('region', { name: 'Local delivery' })
+    expect(within(localDelivery).getByText(delivery.branch)).toBeVisible()
+    expect(within(localDelivery).getByText(delivery.commit)).toBeVisible()
+    fireEvent.click(within(localDelivery).getByRole('button', { name: 'Copy branch' }))
+    fireEvent.click(within(localDelivery).getByRole('button', { name: 'Copy revision' }))
+    await waitFor(() => expect(writeText.mock.calls).toEqual([[delivery.branch], [delivery.commit]]))
+    expect(act).not.toHaveBeenCalled()
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+test('retains answered decisions with their task and full text after closing', () => {
+  const question = 'Which title should we use?\nPlease confirm the language.'
+  const answer = 'Winter release.\nUse the English title on both pages.'
+  const team = milestone({
+    phase: 'complete',
+    decisions: [{ id: 'title', task: task.id, question, answer, created: 300 }],
+  })
+  render(<TeamReview team={team} act={action()} busy={false} />)
+  expect(screen.queryByRole('list', { name: 'Answered decisions' })).toBeNull()
+  openSummary('Answered decisions (1)')
+  const entry = within(screen.getByRole('list', { name: 'Answered decisions' })).getByRole('listitem')
+  expect(within(entry).getByText(task.title)).toBeVisible()
+  expect(within(entry).getByText((_text, element) => element?.textContent === question)).toBeVisible()
+  expect(within(entry).getByText((_text, element) => element?.textContent === answer)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Send answer' })).toBeNull()
 })
 
 test('requires approval before briefing and prevents launching while paused', () => {

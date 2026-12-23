@@ -1,11 +1,12 @@
 import { Link } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import type { Action, Attempt, Decision, Team } from '../teamContract'
-import { Banner, Button, Dialog, Select, Tag, Textarea } from '../ui'
+import { Banner, Button, Dialog, Select, Tag, Textarea, toast } from '../ui'
 import { Fold } from './Fold'
 
 type ReviewProps = { team: Team; act: (action: Action) => Promise<void>; busy: boolean }
 type Submit = (action: Action, onSuccess?: () => void) => void
+type Delivery = { branch: string; commit: string }
 
 const prose = 'whitespace-pre-wrap wrap-anywhere text-fg-2'
 const summary = 'cursor-pointer py-1 font-medium max-md:min-h-11'
@@ -36,16 +37,22 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
   const inReview = team.phase === 'review'
   const newEvents = team.events.filter((event) => event.at > team.reviewed).length
   const unanswered = team.decisions.filter((decision) => !decision.answer)
+  const answered = team.decisions.filter((decision) => decision.answer)
   const waiting = isComplete ? [] : team.attempts.filter((run) => run.state === 'waiting')
   const remoteThreads = new Set(team.attempts.filter((run) => run.machine !== 'local').map((run) => run.thread))
   const activeRuns = team.attempts.filter(active)
   const briefing = activeRuns.some((run) => run.role === 'manager')
   const verifying = activeRuns.some((run) => run.role === 'verifier')
   const verified = team.tasks.length > 0 && team.tasks.every((task) => task.stage === 'verified')
-  const { delivery }: Team & { delivery?: { branch: string; commit: string } } = team
+  const allDelivered = team.tasks.length > 0 && team.tasks.every(({ stage }) => stage === 'delivered' || stage === 'verified')
+  const candidateReady = !!team.candidate && allDelivered
+  const showRetry = inReview || (team.phase === 'running' && candidateReady)
+  const { delivery }: Team & { delivery?: Delivery } = team
+  const reviewed = team.reviewed > 0
   const canBrief = team.phase === 'running' || inReview
-  const canReview = !isComplete && verified && !!delivery
-  const canClose = inReview && canReview && team.reviewed > 0 && activeRuns.length === 0
+  const readyForReview = !isComplete && verified && !!delivery
+  const canReview = readyForReview && !reviewed && unanswered.length === 0
+  const canClose = inReview && readyForReview && reviewed && activeRuns.length === 0
 
   const submit: Submit = (action, onSuccess) => {
     if (busy) return
@@ -100,6 +107,7 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
           ))}
         </ul>
       )}
+      {delivery && <DeliverySummary delivery={delivery} />}
       {team.briefing && <p className={prose}>{team.briefing}</p>}
       {!isComplete && (
         <section aria-label="Decisions" className="space-y-3">
@@ -120,6 +128,25 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
           />
         </section>
       )}
+      {answered.length > 0 && (
+        <Fold summary={<summary className={summary}>Answered decisions ({answered.length})</summary>}>
+          <ul aria-label="Answered decisions" className="divide-y divide-line-subtle rounded-md border border-line px-3">
+            {answered.map((decision) => (
+              <li key={decision.id} className="space-y-2 py-2">
+                <p className="text-xs wrap-anywhere text-fg-2">
+                  {(team.tasks.find((task) => task.id === decision.task)?.title ?? decision.task) || 'Milestone'}
+                </p>
+                <dl className="space-y-1">
+                  <dt className="font-medium">Question</dt>
+                  <dd className={prose}>{decision.question}</dd>
+                  <dt className="font-medium">Answer</dt>
+                  <dd className={prose}>{decision.answer}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
 
       <section aria-label="Milestone evidence" className="space-y-2 border-t border-line-subtle pt-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -129,11 +156,6 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
         {team.candidate && (
           <p className="text-xs text-fg-2">
             Candidate <code className="wrap-anywhere">{team.candidate}</code>
-          </p>
-        )}
-        {delivery && (
-          <p className="text-xs wrap-anywhere text-fg-2">
-            Delivered to local branch <code>{delivery.branch}</code> · Revision <code>{delivery.commit}</code>
           </p>
         )}
         <dl className="grid gap-3 sm:grid-cols-2">
@@ -148,14 +170,16 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
             <dd className={prose}>{team.docsReview || 'No documentation review recorded.'}</dd>
           </div>
         </dl>
-        {inReview && (
+        {showRetry && (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || verifying || !team.candidate} onClick={() => submit({ type: 'verify' })}>
+            <Button size="sm" disabled={busy || verifying || !candidateReady} onClick={() => submit({ type: 'verify' })}>
               Retry verification
             </Button>
-            <Button size="sm" variant="primary" disabled={busy || !canClose} onClick={() => setConfirming(true)}>
-              Close milestone
-            </Button>
+            {inReview && (
+              <Button size="sm" variant="primary" disabled={busy || !canClose} onClick={() => setConfirming(true)}>
+                Close milestone
+              </Button>
+            )}
           </div>
         )}
         <Dialog open={confirming && canClose} title="Close milestone?" onClose={() => setConfirming(false)}>
@@ -226,6 +250,37 @@ function MilestoneReview({ team, act, busy }: ReviewProps) {
           ))}
         </ol>
       </Fold>
+    </section>
+  )
+}
+
+function DeliverySummary({ delivery }: { delivery: Delivery }) {
+  async function copy(label: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast(`${label} copied`, 'ok')
+    } catch {
+      toast(`Could not copy. Select the ${label.toLowerCase()} to copy it.`, 'danger')
+    }
+  }
+
+  return (
+    <section aria-label="Local delivery" className="space-y-2 rounded-md border border-line bg-surface-1 p-3">
+      <h3 className="font-medium text-ok">Delivered to local branch</h3>
+      {[
+        { label: 'Branch', value: delivery.branch },
+        { label: 'Revision', value: delivery.commit },
+      ].map(({ label, value }) => (
+        <div key={label} className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-44">
+            <p className="text-xs text-fg-2">{label}</p>
+            <code className="text-xs wrap-anywhere select-all">{value}</code>
+          </div>
+          <Button size="sm" icon="copy" onClick={() => void copy(label, value)}>
+            Copy {label.toLowerCase()}
+          </Button>
+        </div>
+      ))}
     </section>
   )
 }
