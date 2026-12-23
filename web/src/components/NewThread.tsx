@@ -33,6 +33,7 @@ import { mayAddComputer } from '../computer'
 import { addComputerItem } from '../computerView'
 import { ATTACH, useAttachments } from '../attachments'
 import { NEW_THREAD_DRAFT, useDraft } from '../drafts'
+import { managerDraft, type ManagerDraft } from '../managerDraft'
 import { useHeldSend } from '../heldSend'
 import { AttachedFiles } from './Attachments'
 import { ChipSelect } from './ChipSelect'
@@ -916,8 +917,26 @@ export function WorkspaceLine({ view }: { view: WorkspaceView }) {
 
 /** An empty thread: what to work on, in which project, and how (ADR 0044). `/` on a machine. */
 export function NewThread() {
-  const queries = useQueryClient()
   const search = useSearch({ strict: false }) as NewThreadSearch
+  if (search.managerDraft === undefined) return <NewThreadForm search={search} />
+  const handoff = managerDraft(search.managerDraft, search.project)
+  if (!handoff) return <MissingHandoff message="This manager draft expired. Prepare a new one in Manager." />
+  return <NewThreadForm key={handoff.token} search={search} handoff={handoff} />
+}
+
+function MissingHandoff({ message }: { message: string }) {
+  return (
+    <Page title="Start manager" label="new thread" width="narrow">
+      <p role="alert">{message}</p>
+      <Link to="/manager" className="text-accent-fg hover:underline">
+        Back to Manager
+      </Link>
+    </Page>
+  )
+}
+
+function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?: ManagerDraft }) {
+  const queries = useQueryClient()
   const navigate = useNavigate()
   const choices = useQuery({ queryKey: keys.agents, queryFn: api.agents })
   const status = useQuery({ queryKey: keys.status, queryFn: api.status })
@@ -931,19 +950,26 @@ export function NewThread() {
   const [picked, setPicked] = useState<string>()
   // Another machine's New thread names its project by origin (ADR 0136).
   const fromOrigin = search.origin ? clones.find((candidate) => candidate.repo === search.origin)?.path : undefined
-  const project =
-    known(picked) ?? known(search.project) ?? fromOrigin ?? known(stored<string>(LAST_PROJECT_KEY, '')) ?? clones[0]?.path ?? ''
+  const project = handoff
+    ? (known(handoff.project) ?? '')
+    : (known(picked) ??
+      known(search.project) ??
+      fromOrigin ??
+      known(stored<string>(LAST_PROJECT_KEY, '')) ??
+      clones[0]?.path ??
+      '')
   const clone = clones.find((candidate) => candidate.path === project)
   const repo = clone?.repo ?? ''
   const defaults = projectsQuery.data?.find((candidate) => candidate.clone === project)
   const [where, setWhere] = useState<Where>()
   // A folder without git is worked in where it is (ADR 0147).
   const noGit = defaults?.no_git ?? false
-  const chosenWhere = noGit ? 'local' : (where ?? stored<Where>(MODE_KEY + project, 'local'))
+  const preferred = where ?? stored<Where>(MODE_KEY + project, 'local')
+  const chosenWhere = noGit ? 'local' : handoff && preferred === 'cloud' ? 'worktree' : preferred
   const [base, setBase] = useState('')
   const [chosenAgent, setAgent] = useState<string>()
   const [chosenSettings, setChosenSettings] = useState<Record<string, string>>({})
-  const [chosenPreset, setChosenPreset] = useState<Preset>()
+  const [chosenPreset, setChosenPreset] = useState<Preset>(handoff ? 'plan' : undefined)
   // One of the agent's own modes to start it in, such as Copilot's Autopilot, from the permissions menu (ADR 0118).
   const [chosenMode, setChosenMode] = useState<string>()
   const setPreset = (preset: Preset) => {
@@ -954,10 +980,12 @@ export function NewThread() {
     setChosenPreset(presetForOwnMode(mode))
     setChosenMode(mode)
   }
-  const [prompt, setPrompt] = useDraft(NEW_THREAD_DRAFT)
+  const ordinaryDraft = useDraft(NEW_THREAD_DRAFT)
+  const managerPrompt = useState(handoff?.prompt ?? '')
+  const [prompt, setPrompt] = handoff ? managerPrompt : ordinaryDraft
   // What was typed on another machine's New thread comes along once, then leaves the address.
   useEffect(() => {
-    if (search.draft === undefined) return
+    if (handoff || search.draft === undefined) return
     if (search.draft) setPrompt(search.draft)
     void navigate({
       to: '.',
@@ -1054,7 +1082,7 @@ export function NewThread() {
   }
   const chooseWhere = (next: Where) => {
     setWhere(next)
-    store(MODE_KEY + project, next)
+    if (!handoff) store(MODE_KEY + project, next)
   }
   const saveDrafts = (next: Draft[]) => {
     setDrafts(next)
@@ -1069,6 +1097,17 @@ export function NewThread() {
   }
 
   const start = (background: boolean) => {
+    if (
+      handoff &&
+      (managerDraft(handoff.token, project) !== handoff ||
+        !prompt.trim() ||
+        starting ||
+        background ||
+        deepResearch ||
+        chosenWhere === 'cloud')
+    ) {
+      return
+    }
     setError(undefined)
     if (failure) {
       setError(failure)
@@ -1148,6 +1187,13 @@ export function NewThread() {
         { clone: project },
         {
           here: chosenWhere === 'local',
+          title: handoff?.title,
+          labels: handoff
+            ? [
+                ['role', 'manager'],
+                ['milestone', handoff.managerOrigin],
+              ]
+            : undefined,
           base: chosenWhere === 'worktree' && base ? base : null,
           // In the mode its preset says; its model and the rest as shown.
           mode: inOwn ?? null,
@@ -1155,7 +1201,7 @@ export function NewThread() {
           preset,
           visibility: null,
           prompt: prompt.trim() ? prompt : null,
-          plan: false,
+          plan: Boolean(handoff),
           attachments: attached,
           sandbox,
           mcp_choices: mcp.choices,
@@ -1165,6 +1211,7 @@ export function NewThread() {
       )
       .then(
         (thread) => {
+          handoff?.started(thread)
           mcp.reset()
           // The agent takes the first prompt once it's up, seconds later; the thread shows it as sent meanwhile.
           if (!background && prompt.trim())
@@ -1196,8 +1243,16 @@ export function NewThread() {
   })
 
   const ready =
-    !starting && !update.updating && Boolean(project) && (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
+    !starting &&
+    !update.updating &&
+    Boolean(project) &&
+    (!handoff || Boolean(prompt.trim())) &&
+    (chosenWhere === 'cloud' ? Boolean(prompt.trim()) : Boolean(agent))
   const send = useHeldSend(choices.isPending, ready, () => start(false))
+
+  if (handoff && !choices.isPending && !project) {
+    return <MissingHandoff message="The project for this manager is unavailable on this machine." />
+  }
 
   if (choices.isSuccess && clones.length === 0) {
     return (
@@ -1214,20 +1269,28 @@ export function NewThread() {
       <div className="relative mx-auto flex w-full max-w-[760px] flex-1 flex-col justify-center gap-[18px] px-4 pt-10 pb-16 md:px-6 md:pt-14">
         <h2 className="relative flex flex-wrap items-center justify-center gap-2.5 text-center text-display font-medium tracking-[-0.015em] max-md:text-xl">
           <SeasonalTree />
-          What should we work on in
-          {choices.isPending ? (
-            <Skeleton className="h-8 w-24" />
+          {handoff ? (
+            <>
+              Start a manager in <span className="break-all">{shortPath(handoff.project)}</span>
+            </>
           ) : (
-            <ProjectPicker
-              clones={clones}
-              projects={projectsQuery.data ?? []}
-              value={project}
-              onPick={pick}
-              opening={search.pick ?? (search.origin && choices.isSuccess && !fromOrigin ? 'folder' : undefined)}
-            />
+            <>
+              What should we work on in
+              {choices.isPending ? (
+                <Skeleton className="h-8 w-24" />
+              ) : (
+                <ProjectPicker
+                  clones={clones}
+                  projects={projectsQuery.data ?? []}
+                  value={project}
+                  onPick={pick}
+                  opening={search.pick ?? (search.origin && choices.isSuccess && !fromOrigin ? 'folder' : undefined)}
+                />
+              )}
+              <MachinePicker draft={prompt} origin={repo} />
+              <span className="-ml-1.5">?</span>
+            </>
           )}
-          <MachinePicker draft={prompt} origin={repo} />
-          <span className="-ml-1.5">?</span>
         </h2>
         <form
           aria-label="new thread"
@@ -1237,6 +1300,12 @@ export function NewThread() {
             send()
           }}
         >
+          {handoff && (
+            <p className="mb-2 text-sm text-fg-2">
+              The manager will review existing work and propose a plan for your approval.{' '}
+              {noGit ? 'The manager works in this folder.' : 'Choose Local to share files or Worktree for a separate checkout.'}
+            </p>
+          )}
           <ComposerBox
             id="first-prompt"
             label="first prompt"
@@ -1361,7 +1430,7 @@ export function NewThread() {
               ...(chosenWhere === 'cloud' || agents.length === 0
                 ? []
                 : addComputerItem(workspace, computer, () => workspace && setComputerIn(workspace.workspace.id))),
-              ...(chosenWhere === 'cloud'
+              ...(handoff || chosenWhere === 'cloud'
                 ? []
                 : [
                     ...researchItem(Boolean(deepResearch), () =>
@@ -1377,17 +1446,21 @@ export function NewThread() {
                       divided: true,
                     },
                   ]),
-              {
-                label: 'Save as a draft',
-                icon: 'edit' as const,
-                onSelect: saveDraft,
-                disabled: !prompt.trim(),
-              },
+              ...(handoff
+                ? []
+                : [
+                    {
+                      label: 'Save as a draft',
+                      icon: 'edit' as const,
+                      onSelect: saveDraft,
+                      disabled: !prompt.trim(),
+                    },
+                  ]),
             ]}
           />
           <div className="mt-2.5 flex flex-wrap items-center gap-2 px-0.5">
             <div role="radiogroup" aria-label="works in" className="inline-flex overflow-hidden rounded-sm border border-line">
-              {WHERE.map((choice) => (
+              {WHERE.filter((choice) => !handoff || choice.id !== 'cloud').map((choice) => (
                 <button
                   key={choice.id}
                   type="button"
@@ -1426,6 +1499,11 @@ export function NewThread() {
                 ]}
               />
             )}
+            {handoff && (
+              <Button type="submit" variant="primary" className="ml-auto pointer-coarse:hidden" disabled={!ready}>
+                Start manager
+              </Button>
+            )}
           </div>
           <p className="mt-2 px-0.5 text-xs text-fg-2">
             {whereSays(chosenWhere, clone?.path ?? '', base, chosenWhere !== 'cloud' && devices > 0 ? device : null, cloud)}
@@ -1459,8 +1537,8 @@ export function NewThread() {
           )}
         </form>
         {update.dialog}
-        <CloudLaunches />
-        {repo && (
+        {!handoff && <CloudLaunches />}
+        {!handoff && repo && (
           <div className="mt-6">
             <Drafts
               repo={repo}
@@ -1472,7 +1550,7 @@ export function NewThread() {
             />
           </div>
         )}
-        <ImportOffer />
+        {!handoff && <ImportOffer />}
       </div>
     </Page>
   )

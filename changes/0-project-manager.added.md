@@ -1,0 +1,1 @@
+- Manager groups worker threads by milestone, tracks activity since review and prepares a fresh planning thread from the saved brief.

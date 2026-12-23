@@ -16,6 +16,7 @@ export interface NewThreadSearch {
   origin?: string
   /** What was typed there. */
   draft?: string
+  managerDraft?: string
 }
 
 const PICKS = ['projects', 'new', 'folder', 'clone', 'workspace']
@@ -26,6 +27,7 @@ function newThreadSearch(search: Record<string, unknown>): NewThreadSearch {
     ...(typeof search.pick === 'string' && PICKS.includes(search.pick) ? { pick: search.pick as NewThreadSearch['pick'] } : {}),
     ...(typeof search.origin === 'string' ? { origin: search.origin } : {}),
     ...(typeof search.draft === 'string' ? { draft: search.draft } : {}),
+    ...(typeof search.managerDraft === 'string' ? { managerDraft: search.managerDraft } : {}),
   }
 }
 
@@ -91,6 +93,11 @@ export const router = createRouter({
       },
     }),
     createRoute({ getParentRoute: () => root, path: '/threads', component: routes.ThreadsRoute }),
+    createRoute({
+      getParentRoute: () => root,
+      path: '/manager',
+      component: lazyRouteComponent(() => import('./components/Manager'), 'Manager'),
+    }),
     createRoute({
       getParentRoute: () => root,
       path: '/settings',

@@ -1065,6 +1065,11 @@ export const Sidebar = memo(function Sidebar() {
         <NavItem to="/threads" icon="list">
           All threads
         </NavItem>
+        {!hosted() && (
+          <NavItem to="/manager" icon="branch">
+            Manager
+          </NavItem>
+        )}
         <NavItem to="/artifacts" icon="image">
           Artifacts
         </NavItem>
