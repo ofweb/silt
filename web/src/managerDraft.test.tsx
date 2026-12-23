@@ -38,12 +38,29 @@ async function openDraft(token: string, project = brief.project) {
     vi.fn(async (path: string) => {
       if (path === '/api/agents')
         return Response.json({
-          agents: [{ id: 'codex', name: 'Codex' }],
+          agents: [
+            {
+              id: 'codex',
+              name: 'Codex',
+              modes: {
+                current: 'default',
+                available: [
+                  { id: 'default', name: 'Default', description: null },
+                  { id: 'review', name: 'Review', description: null },
+                ],
+              },
+            },
+            { id: 'claude', name: 'Claude Code' },
+          ],
           clones: [
             { repo: 'other', path: '/other' },
             { repo: 'project', path: brief.project },
           ],
         })
+      if (path === '/api/projects')
+        return Response.json([
+          { repo: 'project', name: 'Project', clone: brief.project, default_preset: 'full_access', members: [] },
+        ])
       if (path.includes('/usage')) return Response.json({ limits: [] })
       if (path === '/api/status') return Response.json({ servers: [] })
       return Response.json([])
@@ -65,6 +82,20 @@ test('a missing clone cannot redirect the handoff into another project', async (
   await openDraft(token, project)
   expect(await screen.findByText(/unavailable on this machine/)).toBeInTheDocument()
   expect(screen.queryByLabelText('first prompt')).toBeNull()
+})
+
+test('switching agents after choosing an agent mode restores the manager Plan preset', async () => {
+  await openDraft(prepareManagerDraft(brief, vi.fn()))
+  const agent = await screen.findByRole('button', { name: 'agent to start' })
+  const permissions = screen.getByRole('button', { name: 'permissions' })
+  expect(permissions).toHaveTextContent('Plan')
+  fireEvent.click(permissions)
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /^Review/ }))
+  expect(permissions).toHaveTextContent('Review')
+  fireEvent.click(agent)
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /Claude Code/ }))
+  expect(agent).toHaveAttribute('data-value', 'claude')
+  expect(permissions).toHaveTextContent('Plan')
 })
 
 test('the manager brief is editable and sends only on request, leaving the ordinary draft intact', async () => {

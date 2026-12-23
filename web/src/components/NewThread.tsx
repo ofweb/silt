@@ -969,7 +969,7 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
   const [base, setBase] = useState('')
   const [chosenAgent, setAgent] = useState<string>()
   const [chosenSettings, setChosenSettings] = useState<Record<string, string>>({})
-  const [chosenPreset, setChosenPreset] = useState<Preset>(handoff ? 'plan' : undefined)
+  const [chosenPreset, setChosenPreset] = useState<Preset>()
   // One of the agent's own modes to start it in, such as Copilot's Autopilot, from the permissions menu (ADR 0118).
   const [chosenMode, setChosenMode] = useState<string>()
   const setPreset = (preset: Preset) => {
@@ -1032,6 +1032,7 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
   const account = pickAccount(accounts, agent, workspace, chosenAccount)
   const wanted: Preset =
     chosenPreset ??
+    (handoff ? 'plan' : undefined) ??
     PRESETS.find((choice) => choice.id === defaults?.default_preset)?.id ??
     workspace?.workspace.defaults.preset ??
     'ask_before_commands'
