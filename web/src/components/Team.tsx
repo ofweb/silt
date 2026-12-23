@@ -5,7 +5,7 @@ import { api, short } from '../api'
 import { keys, message } from '../query'
 import { TeamApiError, teamApi } from '../teamApi'
 import type { Action, Attempt, Objective, Phase, PlanTask, Team, TeamTask, TeamView } from '../teamContract'
-import { Button, Input, Select, Skeleton, Tag, Textarea } from '../ui'
+import { Button, Dialog, Input, Select, Skeleton, Tag, Textarea } from '../ui'
 import { TeamReview } from './TeamReview'
 
 type Send = (action: Action) => Promise<boolean>
@@ -69,7 +69,12 @@ export function TeamDelivery({
       client.setQueryData(queryKey, next)
       return true
     } catch (error) {
-      if (error instanceof TeamApiError && (error.status === 412 || /\bstale\b/i.test(error.message))) {
+      if (
+        error instanceof TeamApiError &&
+        (error.status === 412 ||
+          (error.status === 409 &&
+            (error.message === 'Milestone changed. Reload and retry.' || /\bstale\b/i.test(error.message))))
+      ) {
         const latest = await query.refetch()
         setError(
           latest.isError
@@ -128,6 +133,41 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
   const runControls = ['planning', 'running', 'paused', 'review'].includes(team.phase)
   const proposal = team.attempts.findLast((run) => run.role === 'planner')?.id ?? team.plan
   const done = team.tasks.filter(delivered).length
+  const mergeFailed = !team.candidate && team.problem === 'Could not assemble the candidate from delivered commits'
+  const reviewFirst = team.phase === 'review' || team.phase === 'complete' || team.decisions.some((decision) => !decision.answer)
+  const review = (
+    <TeamReview
+      key="review"
+      team={team}
+      act={async (action) => {
+        if (!(await send(action))) throw new Error('Team action did not save.')
+      }}
+      busy={busy}
+    />
+  )
+  const work =
+    team.phase === 'proposed' ? (
+      <div key="proposal" hidden={editor === 'objective'}>
+        <PlanEditor key={proposal} team={team} machines={machines} busy={busy} send={send} />
+      </div>
+    ) : team.tasks.length > 0 ? (
+      <section key="tasks" className="min-w-0">
+        <h3 className="mb-2 text-base font-medium">Tasks</h3>
+        <div className="grid items-start gap-3 lg:grid-cols-2">
+          {team.tasks.map((task) => (
+            <TaskCard
+              key={task.id}
+              task={task}
+              attempts={team.attempts.filter((run) => run.task === task.id)}
+              phase={team.phase}
+              mergeFailed={mergeFailed}
+              busy={busy}
+              send={send}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null
   return (
     <>
       <section className={`${card} border-t-2 border-t-accent`} aria-label="Milestone">
@@ -230,36 +270,8 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
           The planner is preparing a proposal for your approval.
         </p>
       )}
-      {team.phase === 'proposed' && (
-        <div hidden={editor === 'objective'}>
-          <PlanEditor key={proposal} team={team} machines={machines} busy={busy} send={send} />
-        </div>
-      )}
-      {team.phase !== 'proposed' && team.tasks.length > 0 && (
-        <section className="min-w-0">
-          <h3 className="mb-2 text-base font-medium">Tasks</h3>
-          <div className="grid items-start gap-3 lg:grid-cols-2">
-            {team.tasks.map((task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                attempts={team.attempts.filter((run) => run.task === task.id)}
-                phase={team.phase}
-                busy={busy}
-                send={send}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-      <TeamReview
-        team={team}
-        act={async (action) => {
-          if (!(await send(action))) throw new Error('Team action did not save.')
-        }}
-        busy={busy}
-      />
-      <Activity team={team} />
+      {reviewFirst ? [review, work] : [work, review]}
+      <Activity team={team} busy={busy} send={send} />
     </>
   )
 }
@@ -592,6 +604,8 @@ function planProblem(tasks: PlanTask[], machines: string[]) {
     if (!machines.includes(task.machine)) return `Select an available machine for ${task.id}.`
     const unknown = task.depends.find((id) => !byId.has(id))
     if (unknown) return `Task ${task.id} depends on unknown task ${unknown}.`
+    if (task.depends.length && task.machine !== 'local')
+      return `Tasks with dependencies must run on local. Change the machine for ${task.id}.`
   }
   const remaining = new Set(byId.keys())
   while (remaining.size) {
@@ -690,12 +704,14 @@ function TaskCard({
   task,
   attempts,
   phase,
+  mergeFailed,
   busy,
   send,
 }: {
   task: TeamTask
   attempts: Attempt[]
   phase: Phase
+  mergeFailed: boolean
   busy: boolean
   send: Send
 }) {
@@ -704,7 +720,8 @@ function TaskCard({
   const [commit, setCommit] = useState('')
   const latest = attempts.at(-1)
   const working = latest && active(latest)
-  const mutable = phase === 'paused' || phase === 'running'
+  const reopen = mergeFailed && delivered(task)
+  const mutable = phase === 'paused' || phase === 'running' || (phase === 'review' && reopen)
   const tone = delivered(task) ? 'ok' : task.stage === 'blocked' ? 'warn' : task.stage === 'running' ? 'accent' : 'neutral'
   const modes = {
     steer: !!working && !!latest?.thread,
@@ -755,7 +772,7 @@ function TaskCard({
       )}
       {mutable && (
         <div className={`${actions} mt-3`}>
-          {(task.stage === 'ready' || task.stage === 'blocked') && (
+          {(task.stage === 'ready' || task.stage === 'blocked' || reopen) && (
             <Button disabled={busy || !!working} onClick={() => void send({ type: 'claim', task: task.id })}>
               Claim
             </Button>
@@ -765,7 +782,7 @@ function TaskCard({
               Release
             </Button>
           )}
-          {task.stage === 'blocked' && (
+          {(task.stage === 'blocked' || reopen) && (
             <Button disabled={busy || !!working} onClick={() => void send({ type: 'retry', task: task.id })}>
               Retry task
             </Button>
@@ -843,7 +860,47 @@ function AttemptLine({ run, label }: { run: Attempt; label?: string }) {
   )
 }
 
-function Activity({ team }: { team: Team }) {
+function AbandonAttempt({ run, busy, send }: { run: Attempt; busy: boolean; send: Send }) {
+  const [confirmation, setConfirmation] = useState<'closed' | 'unchecked' | 'checked'>('closed')
+  return (
+    <div className="mt-2">
+      <Button disabled={busy} onClick={() => setConfirmation('unchecked')}>
+        Abandon attempt
+      </Button>
+      <Dialog open={confirmation !== 'closed'} onClose={() => setConfirmation('closed')} title="Abandon uncertain attempt?">
+        <div className="flex flex-col gap-3 text-sm">
+          <p className="text-fg-2">
+            This {run.role} attempt may still be running without a linked thread. Check Silt on {run.machine} and stop any
+            matching session there before abandoning the attempt.
+          </p>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={confirmation === 'checked'}
+              onChange={(event) => setConfirmation(event.target.checked ? 'checked' : 'unchecked')}
+            />
+            I checked Silt and confirmed this attempt has no running session.
+          </label>
+          <div className={`${actions} justify-end`}>
+            <Button onClick={() => setConfirmation('closed')}>Cancel</Button>
+            <Button
+              variant="danger"
+              disabled={busy || confirmation !== 'checked'}
+              onClick={async () => {
+                if (confirmation === 'checked' && (await send({ type: 'abandon', attempt: run.id }))) setConfirmation('closed')
+              }}
+            >
+              Confirm abandon
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  )
+}
+
+function Activity({ team, busy, send }: { team: Team; busy: boolean; send: Send }) {
   if (!team.attempts.length && !team.events.length) return null
   return (
     <section className={`${card} flex flex-col gap-4`} aria-label="Delivery activity">
@@ -854,6 +911,9 @@ function Activity({ team }: { team: Team }) {
             {[...team.attempts].reverse().map((run) => (
               <li key={run.id} className="py-2">
                 <AttemptLine run={run} />
+                {team.phase === 'paused' && run.state === 'launching' && !run.thread && (
+                  <AbandonAttempt run={run} busy={busy} send={send} />
+                )}
                 {run.result && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-xs text-fg-2">{run.result}</p>}
               </li>
             ))}

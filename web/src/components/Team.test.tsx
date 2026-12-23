@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import type { Action, Attempt, Team, TeamView } from '../teamContract'
 import { TeamDelivery } from './Team'
 
@@ -139,7 +139,7 @@ test('refreshes a stale revision without discarding objective edits', async () =
     if (stale) {
       stale = false
       update({ ...original, rev: 4 })
-      return Response.json({ error: 'Stale revision' }, { status: 409 })
+      return Response.json({ error: 'Milestone changed. Reload and retry.' }, { status: 409 })
     }
     if (action.type !== 'save') throw new Error('Expected save')
     return { ...original, rev: 5, objective: action.objective }
@@ -239,4 +239,88 @@ test.each(['pause', 'stop'] as const)('can %s from review', async (type) => {
   }
   expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
   expect(posts()).toMatchObject([{ action: { type } }])
+})
+
+test.each(['claim', 'retry'] as const)('can %s a delivered task when candidate assembly fails', async (type) => {
+  const failed: Team = {
+    ...original,
+    phase: 'running',
+    problem: 'Could not assemble the candidate from delivered commits',
+    tasks: [{ ...task, stage: 'delivered', commit: 'b'.repeat(40) }],
+  }
+  const { posts } = open(failed, (action) => {
+    if (action.type !== type) throw new Error(`Expected ${type}`)
+    return { ...failed, rev: 2, problem: '', tasks: [{ ...task, stage: type === 'claim' ? 'human' : 'ready' }] }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: type === 'claim' ? 'Claim' : 'Retry task' }))
+  expect(await screen.findByText(type === 'claim' ? 'Claimed by human' : 'Ready')).toBeInTheDocument()
+  expect(posts()).toMatchObject([{ action: { type, task: task.id } }])
+})
+
+test('requires a Silt check and a separate confirmation before abandoning an uncertain attempt', async () => {
+  const prototype = HTMLDialogElement.prototype
+  if (!prototype.showModal) {
+    Object.assign(prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.open = true
+      },
+      close(this: HTMLDialogElement) {
+        this.open = false
+      },
+    })
+    onTestFinished(() => {
+      Reflect.deleteProperty(prototype, 'showModal')
+      Reflect.deleteProperty(prototype, 'close')
+    })
+  }
+  const run: Attempt = { ...planner, id: 'uncertain', role: 'worker', task: task.id, state: 'launching' }
+  const paused: Team = { ...original, phase: 'paused', attempts: [run, { ...run, id: 'known', thread: 'thread-1' }] }
+  const { posts } = open(paused, (action) => {
+    if (action.type !== 'abandon') throw new Error('Expected abandon')
+    return { ...paused, rev: 2, attempts: [{ ...run, state: 'cancelled' }, paused.attempts[1]] }
+  })
+  const abandon = await screen.findByRole('button', { name: 'Abandon attempt' })
+  fireEvent.click(abandon)
+  let dialog = within(screen.getByRole('dialog', { name: 'Abandon uncertain attempt?' }))
+  expect(dialog.getByRole('button', { name: 'Confirm abandon' })).toBeDisabled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(posts()).toEqual([])
+
+  fireEvent.click(abandon)
+  dialog = within(screen.getByRole('dialog', { name: 'Abandon uncertain attempt?' }))
+  fireEvent.click(dialog.getByRole('checkbox', { name: /I checked Silt/ }))
+  expect(posts()).toEqual([])
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm abandon' }))
+  expect(await screen.findByText('cancelled')).toBeInTheDocument()
+  expect(posts()).toMatchObject([{ rev: 1, action: { type: 'abandon', attempt: run.id } }])
+  expect(screen.queryByRole('button', { name: 'Abandon attempt' })).toBeNull()
+})
+
+test('requires dependent tasks to use the local machine', async () => {
+  const deploy = { ...task, id: 'package', title: 'Package binaries', depends: [task.id], machine: 'build-box' }
+  const { posts } = open({ ...proposed, tasks: [task, deploy] }, (action) => {
+    if (action.type !== 'approve') throw new Error('Expected approve')
+    return { ...original, rev: 2, phase: 'running' }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve and dispatch' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('Tasks with dependencies must run on local')
+  expect(posts()).toEqual([])
+  fireEvent.change(within(screen.getByRole('group', { name: 'Task 2' })).getByLabelText('Machine'), {
+    target: { value: 'local' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Approve and dispatch' }))
+  expect(await screen.findByText('In delivery')).toBeInTheDocument()
+  expect(posts()[0].action.tasks[1]).toMatchObject({ id: deploy.id, machine: 'local' })
+})
+
+test.each(['review', 'complete', 'decision'] as const)('shows TeamReview before tasks for %s', async (state) => {
+  open({
+    ...original,
+    phase: state === 'decision' ? 'running' : state,
+    tasks: [task],
+    decisions: state === 'decision' ? [{ id: 'decision', question: 'Which files?', task: task.id, answer: '', created: 1 }] : [],
+  })
+  const review = await screen.findByText('Review Release the CLI')
+  const tasks = screen.getByRole('heading', { name: 'Tasks' })
+  expect(review.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
