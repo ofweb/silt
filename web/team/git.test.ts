@@ -4,10 +4,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { devNull, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { Team, TeamTask } from '../src/teamContract.ts'
-import { head, integrate } from './git.ts'
+import type { Attempt, Team, TeamTask } from '../src/teamContract.ts'
+import { deliver, head, integrate } from './git.ts'
 
 const ref = 'refs/silt/teams/abc123/candidate'
+const deliveryRef = 'refs/heads/delivery/abc123'
 
 function task(id: string, commit: string, depends: string[] = [], stage: TeamTask['stage'] = 'delivered'): TeamTask {
   return { id, commit, depends, stage, title: id, instructions: '', machine: 'local', reason: '', checkpoint: '' }
@@ -77,6 +78,28 @@ async function fixture(t: TestContext, objectFormat = 'sha1') {
     problem: '',
   }
   return { clone, git, write, commit, base, team }
+}
+
+function recordVerification(team: Team, candidate: string): Attempt {
+  team.candidate = candidate
+  team.verification = 'All criteria passed.'
+  team.docsReview = 'Documentation is current.'
+  const attempt: Attempt = {
+    id: 'a'.repeat(32),
+    role: 'verifier',
+    task: '',
+    machine: 'local',
+    agent: 'verifier',
+    thread: 'thread',
+    base: candidate,
+    started: 1,
+    updated: 2,
+    state: 'finished',
+    result: JSON.stringify({ passed: true, summary: team.verification, docsReview: team.docsReview }),
+    error: '',
+  }
+  team.attempts = [attempt]
+  return attempt
 }
 
 test('reads HEAD and returns the base when no tasks have deliverable commits', async (t) => {
@@ -174,4 +197,89 @@ test('integrates full SHA-256 commits', async (t) => {
   const candidate = await integrate(team)
   assert.match(candidate, /^[0-9a-f]{64}$/)
   assert.equal(git('show', '-s', '--format=%P', candidate), `${left} ${right}`)
+  for (const entry of team.tasks) entry.stage = 'verified'
+  const attempt = recordVerification(team, candidate)
+  attempt.result = '```json\n' + attempt.result + '\n```'
+  assert.equal(await deliver(team), 'delivery/abc123')
+  assert.equal(git('rev-parse', deliveryRef), candidate)
+})
+
+test('creates the local delivery branch once and preserves the checkout', async (t) => {
+  const { git, base, team, commit, write } = await fixture(t)
+  git('switch', '--quiet', '--detach', base)
+  const candidate = await commit('delivered.txt', 'ready\n')
+  team.tasks = [task('delivered', candidate, [], 'verified')]
+  recordVerification(team, await integrate(team))
+  team.decisions = [{ id: 'resolved', task: 'delivered', question: 'Continue?', answer: 'Yes', created: 1 }]
+  git('switch', '--quiet', 'main')
+  await write('shared.txt', 'dirty\n')
+  const status = git('status', '--porcelain')
+
+  assert.deepEqual(await Promise.all([deliver(team), deliver(team)]), ['delivery/abc123', 'delivery/abc123'])
+  assert.equal(await deliver(team), 'delivery/abc123')
+  assert.equal(git('rev-parse', deliveryRef), candidate)
+  assert.equal(git('rev-parse', ref), candidate)
+  assert.equal(git('symbolic-ref', 'HEAD'), 'refs/heads/main')
+  assert.equal(git('rev-parse', 'HEAD'), base)
+  assert.equal(git('status', '--porcelain'), status)
+  assert.equal(git('reflog', 'show', '--format=%H', deliveryRef), candidate)
+})
+
+test('refuses delivery without verified tasks, resolved decisions, and a matching pass', async (t) => {
+  const { git, base, team, commit } = await fixture(t)
+  const candidate = await commit('delivered.txt', 'ready\n')
+  team.tasks = [task('delivered', candidate)]
+  const attempt = recordVerification(team, await integrate(team))
+  await assert.rejects(deliver(team), /Verify all tasks/)
+  team.tasks[0].stage = 'verified'
+  team.decisions = [{ id: 'open', task: 'delivered', question: 'Continue?', answer: '  ', created: 1 }]
+  await assert.rejects(deliver(team), /Answer all open decisions/)
+  team.decisions = []
+
+  attempt.base = base
+  await assert.rejects(deliver(team), /passing verifier result/)
+  attempt.base = candidate
+  const passingResult = attempt.result
+  attempt.result = JSON.stringify({ passed: false, summary: team.verification, docsReview: team.docsReview })
+  await assert.rejects(deliver(team), /passing verifier result/)
+  attempt.result = passingResult
+  team.attempts.push({ ...attempt, id: 'b'.repeat(32), state: 'failed' })
+  await assert.rejects(deliver(team), /passing verifier result/)
+  team.attempts.pop()
+  team.docsReview = 'A different review.'
+  await assert.rejects(deliver(team), /matching verification and documentation review/)
+  assert.equal(git('for-each-ref', deliveryRef), '')
+})
+
+test('refuses an unpinned candidate or history outside the milestone base', async (t) => {
+  const { git, base, team, commit } = await fixture(t)
+  const candidate = await commit('delivered.txt', 'ready\n')
+  team.tasks = [task('delivered', candidate, [], 'verified')]
+  recordVerification(team, candidate)
+  await assert.rejects(deliver(team), /match the saved candidate ref/)
+  git('update-ref', ref, base)
+  await assert.rejects(deliver(team), /match the saved candidate ref/)
+  assert.equal(git('for-each-ref', deliveryRef), '')
+
+  git('switch', '--quiet', '--detach', base)
+  team.base = await commit('different-base.txt', 'another line of history\n')
+  git('update-ref', ref, candidate)
+  await assert.rejects(deliver(team), /descend from the milestone base/)
+  assert.equal(git('for-each-ref', deliveryRef), '')
+})
+
+test('preserves delivery branches that already point at another commit or ref', async (t) => {
+  const { git, base, team, commit } = await fixture(t)
+  const candidate = await commit('delivered.txt', 'ready\n')
+  team.tasks = [task('delivered', candidate, [], 'verified')]
+  recordVerification(team, await integrate(team))
+  git('update-ref', deliveryRef, base)
+  await assert.rejects(deliver(team), /branch name is already in use/)
+  assert.equal(git('rev-parse', deliveryRef), base)
+
+  git('update-ref', '-d', deliveryRef)
+  git('symbolic-ref', deliveryRef, 'refs/heads/main')
+  await assert.rejects(deliver(team), /branch name is already in use/)
+  assert.equal(git('symbolic-ref', deliveryRef), 'refs/heads/main')
+  assert.equal(git('rev-parse', 'refs/heads/main'), candidate)
 })

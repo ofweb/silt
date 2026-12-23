@@ -19,9 +19,9 @@ const gitEnv = {
 }
 
 function gitAt(cwd: string, env: NodeJS.ProcessEnv = {}) {
-  return (args: string[], overrides: NodeJS.ProcessEnv = {}) =>
+  return (args: string[], overrides: NodeJS.ProcessEnv = {}, input?: string) =>
     new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-      execFile(
+      const child = execFile(
         'git',
         [
           '--no-pager',
@@ -41,7 +41,42 @@ function gitAt(cwd: string, env: NodeJS.ProcessEnv = {}) {
           }
         },
       )
+      if (input !== undefined) {
+        child.stdin?.on('error', () => {})
+        child.stdin?.end(input)
+      }
     })
+}
+
+type Git = ReturnType<typeof gitAt>
+
+function candidateRef(id: string): string {
+  if (!/^[0-9a-f]+$/.test(id)) throw new Error('The team ID must be lowercase hexadecimal.')
+  return `refs/silt/teams/${id}/candidate`
+}
+
+async function gitObjectFormat(git: Git) {
+  const { code, stdout } = await git(['rev-parse', '--show-object-format'])
+  const format = stdout.trim()
+  if (code !== 0 || (format !== 'sha1' && format !== 'sha256')) {
+    throw new Error('Could not identify the Git object format. Check the local repository.')
+  }
+  return format
+}
+
+async function requireCommit(git: Git, sha: string, length: number, subject: string) {
+  if (sha.length !== length || !fullSha.test(sha)) throw new Error(`${subject} needs a full Git commit SHA.`)
+  const commit = await git(['cat-file', '-t', sha.toLowerCase()])
+  if (commit.code !== 0 || commit.stdout.trim() !== 'commit') {
+    throw new Error(`${subject} must refer to a commit available in the local repository.`)
+  }
+  return sha.toLowerCase()
+}
+
+async function isAncestor(git: Git, first: string, second: string) {
+  const { code } = await git(['merge-base', '--is-ancestor', first, second])
+  if (code === 0 || code === 1) return code === 0
+  throw new Error('Could not read candidate history. Check that the commit histories are available locally.')
 }
 
 export async function head(clone: string): Promise<string> {
@@ -78,14 +113,10 @@ function orderedTasks(tasks: TeamTask[]): TeamTask[] {
 }
 
 export async function integrate(team: Team): Promise<string> {
-  if (!/^[0-9a-f]+$/.test(team.id)) throw new Error('The team ID must be lowercase hexadecimal.')
+  const ref = candidateRef(team.id)
   const tasks = orderedTasks(team.tasks)
   const clone = gitAt(team.clone)
-  const format = await clone(['rev-parse', '--show-object-format'])
-  const objectFormat = format.stdout.trim()
-  if (format.code !== 0 || (objectFormat !== 'sha1' && objectFormat !== 'sha256')) {
-    throw new Error('Could not identify the Git object format. Check the local repository.')
-  }
+  const objectFormat = await gitObjectFormat(clone)
   const shaLength = objectFormat === 'sha1' ? 40 : 64
   const objects = await clone(['rev-parse', '--path-format=absolute', '--git-path', 'objects'])
   if (objects.code !== 0 || !objects.stdout) throw new Error('Could not locate the local Git objects.')
@@ -98,28 +129,13 @@ export async function integrate(team: Team): Promise<string> {
     if (init.code !== 0) throw new Error('Could not initialize a temporary repository for the candidate.')
     const git = gitAt(scratch, { GIT_OBJECT_DIRECTORY: objects.stdout.replace(/\r?\n$/, '') })
 
-    async function requireCommit(sha: string, subject: string) {
-      if (sha.length !== shaLength || !fullSha.test(sha)) throw new Error(`${subject} needs a full Git commit SHA.`)
-      const commit = await git(['cat-file', '-t', sha.toLowerCase()])
-      if (commit.code !== 0 || commit.stdout.trim() !== 'commit') {
-        throw new Error(`${subject} must refer to a commit available in the local repository.`)
-      }
-      return sha.toLowerCase()
-    }
-
-    async function isAncestor(first: string, second: string) {
-      const { code } = await git(['merge-base', '--is-ancestor', first, second])
-      if (code === 0 || code === 1) return code === 0
-      throw new Error('Could not read candidate history. Check that the commit histories are available locally.')
-    }
-
-    let candidate = await requireCommit(team.base, 'The milestone base')
+    let candidate = await requireCommit(git, team.base, shaLength, 'The milestone base')
     if (tasks.length === 0) return team.base
     for (const task of tasks) {
       const subject = `Task "${task.id}"`
-      const commit = await requireCommit(task.commit, subject)
-      if (await isAncestor(commit, candidate)) continue
-      if (await isAncestor(candidate, commit)) {
+      const commit = await requireCommit(git, task.commit, shaLength, subject)
+      if (await isAncestor(git, commit, candidate)) continue
+      if (await isAncestor(git, candidate, commit)) {
         candidate = commit
         continue
       }
@@ -158,11 +174,74 @@ export async function integrate(team: Team): Promise<string> {
       }
     }
 
-    const ref = `refs/silt/teams/${team.id}/candidate`
     const updated = await clone(['update-ref', '--no-deref', ref, candidate])
     if (updated.code !== 0) throw new Error('Could not store the candidate ref. Check the local repository ref permissions.')
     return candidate
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
+}
+
+function verifiedCandidate(team: Team): boolean {
+  const verification = team.verification.trim()
+  const docsReview = team.docsReview.trim()
+  if (!verification || !docsReview) return false
+
+  const attempt = team.attempts.findLast(
+    (run) => run.role === 'verifier' && run.base.toLowerCase() === team.candidate.toLowerCase(),
+  )
+  if (!attempt || attempt.state !== 'finished' || attempt.error.trim()) return false
+
+  const text = attempt.result.trim()
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(text)
+  let result: { passed?: unknown; summary?: unknown; docsReview?: unknown } | null
+  try {
+    result = JSON.parse(fenced?.[1] ?? text)
+  } catch {
+    return false
+  }
+  return (
+    result?.passed === true &&
+    typeof result.summary === 'string' &&
+    result.summary.trim() === verification &&
+    typeof result.docsReview === 'string' &&
+    result.docsReview.trim() === docsReview
+  )
+}
+
+export async function deliver(team: Team): Promise<string> {
+  const recoveryRef = candidateRef(team.id)
+  if (team.tasks.some((task) => task.stage !== 'verified')) throw new Error('Verify all tasks before delivery.')
+  if (team.decisions.some((decision) => !decision.answer.trim())) throw new Error('Answer all open decisions before delivery.')
+  if (!verifiedCandidate(team))
+    throw new Error('The candidate needs a passing verifier result with matching verification and documentation review.')
+
+  const git = gitAt(team.clone)
+  const shaLength = (await gitObjectFormat(git)) === 'sha1' ? 40 : 64
+  const base = await requireCommit(git, team.base, shaLength, 'The milestone base')
+  const candidate = await requireCommit(git, team.candidate, shaLength, 'The verified candidate')
+  if (!(await isAncestor(git, base, candidate))) throw new Error('The candidate must descend from the milestone base.')
+
+  async function directRefMatches(ref: string) {
+    const format = '%(refname)%09%(objectname)%09%(symref)'
+    const { code, stdout } = await git(['for-each-ref', `--format=${format}`, ref])
+    return code === 0 && stdout.split('\n').includes(`${ref}\t${candidate}\t`)
+  }
+
+  const branch = `delivery/${team.id}`
+  const branchRef = `refs/heads/${branch}`
+  const pinError =
+    'The verified candidate must match the saved candidate ref. Integrate and verify the current candidate before delivery.'
+  if (!(await directRefMatches(recoveryRef))) throw new Error(pinError)
+
+  const update = (operation: 'create' | 'verify') =>
+    git(
+      ['update-ref', '--no-deref', '--stdin'],
+      {},
+      `verify ${recoveryRef} ${candidate}\n${operation} ${branchRef} ${candidate}\n`,
+    )
+  if ((await update('create')).code === 0) return branch
+  if ((await directRefMatches(branchRef)) && (await update('verify')).code === 0) return branch
+  if (!(await directRefMatches(recoveryRef))) throw new Error(pinError)
+  throw new Error(`Could not create ${branch}. Check ref permissions and whether the branch name is already in use.`)
 }
