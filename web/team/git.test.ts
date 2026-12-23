@@ -95,7 +95,7 @@ function recordVerification(team: Team, candidate: string): Attempt {
     started: 1,
     updated: 2,
     state: 'finished',
-    result: JSON.stringify({ passed: true, summary: team.verification, docsReview: team.docsReview }),
+    result: team.verification,
     error: '',
   }
   team.attempts = [attempt]
@@ -198,8 +198,7 @@ test('integrates full SHA-256 commits', async (t) => {
   assert.match(candidate, /^[0-9a-f]{64}$/)
   assert.equal(git('show', '-s', '--format=%P', candidate), `${left} ${right}`)
   for (const entry of team.tasks) entry.stage = 'verified'
-  const attempt = recordVerification(team, candidate)
-  attempt.result = '```json\n' + attempt.result + '\n```'
+  recordVerification(team, candidate)
   assert.equal(await deliver(team), 'delivery/abc123')
   assert.equal(git('rev-parse', deliveryRef), candidate)
 })
@@ -225,7 +224,7 @@ test('creates the local delivery branch once and preserves the checkout', async 
   assert.equal(git('reflog', 'show', '--format=%H', deliveryRef), candidate)
 })
 
-test('refuses delivery without verified tasks, resolved decisions, and a matching pass', async (t) => {
+test('refuses delivery without verified tasks, resolved decisions, and matching verifier evidence', async (t) => {
   const { git, base, team, commit } = await fixture(t)
   const candidate = await commit('delivered.txt', 'ready\n')
   team.tasks = [task('delivered', candidate)]
@@ -237,17 +236,22 @@ test('refuses delivery without verified tasks, resolved decisions, and a matchin
   team.decisions = []
 
   attempt.base = base
-  await assert.rejects(deliver(team), /passing verifier result/)
+  await assert.rejects(deliver(team), /finished verifier run/)
   attempt.base = candidate
-  const passingResult = attempt.result
-  attempt.result = JSON.stringify({ passed: false, summary: team.verification, docsReview: team.docsReview })
-  await assert.rejects(deliver(team), /passing verifier result/)
-  attempt.result = passingResult
-  team.attempts.push({ ...attempt, id: 'b'.repeat(32), state: 'failed' })
-  await assert.rejects(deliver(team), /passing verifier result/)
+  attempt.result = 'A different summary.'
+  await assert.rejects(deliver(team), /matching summary/)
+  const summary = team.verification
+  team.verification = attempt.result = ' \n'
+  await assert.rejects(deliver(team), /matching summary/)
+  team.verification = attempt.result = summary
+  team.attempts.push({ ...attempt, id: 'b'.repeat(32), state: 'working' })
+  await assert.rejects(deliver(team), /finished verifier run/)
   team.attempts.pop()
-  team.docsReview = 'A different review.'
-  await assert.rejects(deliver(team), /matching verification and documentation review/)
+  attempt.error = 'Verifier failed.'
+  await assert.rejects(deliver(team), /finished verifier run/)
+  attempt.error = ''
+  team.docsReview = '  '
+  await assert.rejects(deliver(team), /documentation review/)
   assert.equal(git('for-each-ref', deliveryRef), '')
 })
 

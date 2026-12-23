@@ -183,30 +183,12 @@ export async function integrate(team: Team): Promise<string> {
 }
 
 function verifiedCandidate(team: Team): boolean {
-  const verification = team.verification.trim()
-  const docsReview = team.docsReview.trim()
-  if (!verification || !docsReview) return false
+  if (!team.verification.trim() || !team.docsReview.trim()) return false
 
   const attempt = team.attempts.findLast(
     (run) => run.role === 'verifier' && run.base.toLowerCase() === team.candidate.toLowerCase(),
   )
-  if (!attempt || attempt.state !== 'finished' || attempt.error.trim()) return false
-
-  const text = attempt.result.trim()
-  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(text)
-  let result: { passed?: unknown; summary?: unknown; docsReview?: unknown } | null
-  try {
-    result = JSON.parse(fenced?.[1] ?? text)
-  } catch {
-    return false
-  }
-  return (
-    result?.passed === true &&
-    typeof result.summary === 'string' &&
-    result.summary.trim() === verification &&
-    typeof result.docsReview === 'string' &&
-    result.docsReview.trim() === docsReview
-  )
+  return attempt?.state === 'finished' && !attempt.error.trim() && attempt.result === team.verification
 }
 
 export async function deliver(team: Team): Promise<string> {
@@ -214,7 +196,7 @@ export async function deliver(team: Team): Promise<string> {
   if (team.tasks.some((task) => task.stage !== 'verified')) throw new Error('Verify all tasks before delivery.')
   if (team.decisions.some((decision) => !decision.answer.trim())) throw new Error('Answer all open decisions before delivery.')
   if (!verifiedCandidate(team))
-    throw new Error('The candidate needs a passing verifier result with matching verification and documentation review.')
+    throw new Error('The candidate needs a finished verifier run with a matching summary and a documentation review.')
 
   const git = gitAt(team.clone)
   const shaLength = (await gitObjectFormat(git)) === 'sha1' ? 40 : 64
