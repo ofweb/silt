@@ -224,7 +224,10 @@ async function rehearse(root) {
         const { team } = await read()
         const failed = team?.attempts.find(({ state }) => state === 'failed')
         assert.ok(!failed, `${failed?.role} attempt failed`)
-        return team && condition(team) ? team : undefined
+        if (team && condition(team)) return team
+        if (team?.problem === 'The attempt limit has been reached') {
+          throw new Error(`${label}: ${team.problem}`)
+        }
       })
 
     const initial = await read()
@@ -242,7 +245,7 @@ async function rehearse(root) {
         preset: 'ask_before_commands',
         concurrency: 1,
         minutes: 5,
-        maxAttempts: 1,
+        maxAttempts: 4,
       },
     })
     assert.equal(team.phase, 'draft')
@@ -298,9 +301,6 @@ async function rehearse(root) {
     assert.equal(team.docsReview, 'No documentation changes needed.')
     console.log('Worker commit imported and verified. The local delivery branch points to the candidate.')
 
-    if (!team.briefing && !team.attempts.some(({ role }) => role === 'manager')) {
-      team = await act(team, { type: 'brief' })
-    }
     team = await waitFor(
       'the manager briefing',
       ({ briefing, attempts }) => briefing && attempts.every(({ state }) => state === 'finished'),
