@@ -134,6 +134,10 @@ function Milestone({ storageKey, project, threads }: { storageKey: string; proje
     )
   const team = workers(threads, project.repo, workspace, brief)
   const manager = visible.find((t) => t.id === brief.manager)
+  const previousManagerKey = storageKey + ':previous-manager'
+  const previousManagerId = stored(previousManagerKey, '')
+  const previousManager = visible.find((t) => t.id === previousManagerId && t.id !== brief.manager)
+  const managerFailed = manager?.agent_state === 'error'
   const changed = team.filter((t) => isUpdated(t, brief.reviewed)).length
   function launch(brief: Brief) {
     const clone = project.clone!
@@ -146,10 +150,17 @@ function Milestone({ storageKey, project, threads }: { storageKey: string; proje
       },
       (thread) => {
         try {
+          if (
+            brief.manager &&
+            brief.manager !== thread &&
+            (!managerFailed || !previousManagerId) &&
+            JSON.stringify(readBrief(storageKey)) === JSON.stringify(brief)
+          )
+            localStorage.setItem(previousManagerKey, JSON.stringify(brief.manager))
           saveBrief(storageKey, brief, { ...brief, manager: thread })
         } catch {
           toast(
-            'Manager started. Link the new thread in Edit brief because the saved milestone changed or storage is unavailable.',
+            'Could not save the new manager link. Link the thread in Edit brief because the saved milestone changed or storage is unavailable.',
             'danger',
           )
         }
@@ -167,6 +178,11 @@ function Milestone({ storageKey, project, threads }: { storageKey: string; proje
               Open manager
             </Link>
           )}
+          {previousManager && (
+            <Link className={buttonClass('secondary')} to="/t/$id" params={{ id: previousManager.id }}>
+              Previous manager
+            </Link>
+          )}
           <Button variant={manager ? 'secondary' : 'primary'} onClick={() => launch(brief)}>
             {brief.manager ? 'Fresh manager' : 'Start manager'}
           </Button>
@@ -180,6 +196,11 @@ function Milestone({ storageKey, project, threads }: { storageKey: string; proje
               ? [manager.title || short(manager.id), threadDoing(manager) ?? manager.agent_state].filter(Boolean).join(' · ')
               : 'Linked manager unavailable in this workspace.'}{' '}
             Starting fresh won’t stop the previous manager.
+          </p>
+        )}
+        {managerFailed && (
+          <p role="alert" className="text-danger">
+            The manager agent stopped with an error. Choose Fresh manager to retry with the saved brief.
           </p>
         )}
         {brief.notes && (
