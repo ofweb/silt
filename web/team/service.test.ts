@@ -56,6 +56,7 @@ async function setup(t: TestContext, overrides: Partial<Dependencies> = {}) {
       documents: async () => [],
       integrate: async () => base,
       deliver: async () => base,
+      verifyDelivery: async () => {},
     }),
     act: async () => {},
     step: async () => {},
@@ -183,6 +184,58 @@ test('validates actions, clone authority, known agents, machines and caps before
   assert.equal((await post(service, team.rev, { type: 'extend', minutes: 7, attempts: 0 })).status, 200)
   assert.equal(handled.length, 2)
   assert.equal(await request(service).then(({ json }) => (json as TeamView).team?.rev), team.rev)
+})
+
+test('accepts abandon only with a full lowercase attempt ID', async (t) => {
+  const handled: Action[] = []
+  const { service } = await setup(t, {
+    act: async (_team, action) => {
+      handled.push(action)
+    },
+  })
+  const { rev } = await initialSave(service)
+  const attempt = '0123456789abcdef'.repeat(2)
+  for (const action of [
+    { type: 'abandon' },
+    { type: 'abandon', attempt: 32 },
+    { type: 'abandon', attempt: attempt.slice(1) },
+    { type: 'abandon', attempt: attempt.toUpperCase() },
+    { type: 'abandon', attempt: attempt + '\n' },
+    { type: 'abandon', attempt, task: 'other' },
+  ]) {
+    assert.equal((await request(service, { method: 'POST', json: { repo, rev, action } })).status, 400)
+  }
+  assert.deepEqual(handled, [])
+  const valid = { type: 'abandon', attempt } as const
+  assert.equal((await post(service, rev, valid)).status, 200)
+  assert.deepEqual(handled, [valid])
+})
+
+test('approval allows remote root tasks and requires their dependents to run locally', async (t) => {
+  const handled: Action[] = []
+  const { service } = await setup(t, {
+    act: async (_team, action) => {
+      handled.push(action)
+    },
+  })
+  const { rev } = await initialSave(service)
+  const root = { id: 'root', title: 'Root task', instructions: 'Make the change', depends: [], machine: 'configured' }
+  const followup = {
+    id: 'followup',
+    title: 'Follow-up',
+    instructions: 'Build on the change',
+    depends: ['root'],
+    machine: 'configured',
+  }
+  const rejected = await post(service, rev, { type: 'approve', tasks: [root, followup] })
+  assert.deepEqual(rejected, {
+    status: 400,
+    json: { error: 'Tasks with dependencies must run on the local machine' },
+  })
+  assert.deepEqual(handled, [])
+  const valid: Action = { type: 'approve', tasks: [root, { ...followup, machine: 'local' }] }
+  assert.equal((await post(service, rev, valid)).status, 200)
+  assert.deepEqual(handled, [valid])
 })
 
 test('persists revisions atomically, redacts the token and archives completed milestones', async (t) => {

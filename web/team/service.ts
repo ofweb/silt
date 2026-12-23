@@ -137,6 +137,12 @@ function action(value: unknown): Action {
     case 'retry':
       fields(data, 'type', 'task')
       return { type, task: slug(data.task, 'task id') }
+    case 'abandon': {
+      fields(data, 'type', 'attempt')
+      const attempt = string(data.attempt, 'attempt id', true, 32)
+      if (!ID.test(attempt)) bad('Expected a 32-character lowercase hexadecimal attempt ID')
+      return { type, attempt }
+    }
     case 'deliver': {
       fields(data, 'type', 'task', 'commit', 'evidence')
       const commit = string(data.commit, 'commit', true, 64)
@@ -357,8 +363,11 @@ export async function createTeamService(dir: string, deps: Dependencies) {
     }
     if (!current) throw new ServiceError(409, 'Save an objective first')
     cloneFor(projects, repo, current)
-    if (request.type === 'approve' && request.tasks.some((task) => !machines.includes(task.machine))) {
-      bad('Unknown machine')
+    if (request.type === 'approve') {
+      if (request.tasks.some((task) => !machines.includes(task.machine))) bad('Unknown machine')
+      if (request.tasks.some((task) => task.machine !== 'local' && task.depends.length > 0)) {
+        bad('Tasks with dependencies must run on the local machine')
+      }
     }
     const team = structuredClone(current)
     try {
@@ -579,7 +588,7 @@ async function main() {
       { createServer },
       { act, step },
       { documents },
-      { head, integrate, deliver },
+      { head, integrate, deliver, verifyDelivery },
       { makeAdapter },
       { machines, remoteAdapter },
     ] = await Promise.all([
@@ -616,12 +625,14 @@ async function main() {
             }
             return adapter(request.machine).launch(request)
           },
+          recover: (run) => adapter(run.machine).recover(run),
           observe: (run) => adapter(run.machine).observe(run),
           steer: (run, message) => adapter(run.machine).steer(run, message),
           stop: (run) => adapter(run.machine).stop(run),
           documents,
           integrate,
           deliver,
+          verifyDelivery,
         }
       },
     })
