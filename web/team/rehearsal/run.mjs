@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -58,7 +58,8 @@ async function request(server, path, body) {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { Origin: origin, 'X-Silt-Request': '1', 'Content-Type': 'application/json' }),
+        'X-Silt-Request': '1',
+        ...(body === undefined ? {} : { Origin: origin, 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
@@ -121,12 +122,7 @@ async function rehearse(root) {
   const home = join(root, 'home')
   const siltHome = join(root, 'silt')
   const repoPath = join(root, 'repo')
-  const web = join(root, 'web')
-  await Promise.all([home, siltHome, repoPath, join(web, 'src')].map((path) => mkdir(path, { recursive: true })))
-  // Keep the service's Git working directory away from the source checkout.
-  await cp(join(webSource, 'team'), join(web, 'team'), { recursive: true })
-  await cp(join(webSource, 'src', 'teamContract.ts'), join(web, 'src', 'teamContract.ts'))
-  await writeFile(join(web, 'package.json'), '{"type":"module"}\n')
+  await Promise.all([home, siltHome, repoPath].map((path) => mkdir(path)))
 
   const binary = process.env.SILT || 'silt'
   const silt = binary.includes('/') && !isAbsolute(binary) ? resolve(binary) : binary
@@ -198,7 +194,7 @@ async function rehearse(root) {
         process.execPath,
         ['--experimental-strip-types', 'team/service.ts'],
         {
-          cwd: web,
+          cwd: webSource,
           env: { ...env, PORT: String(port) },
         },
         (line) => {
