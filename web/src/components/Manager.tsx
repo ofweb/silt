@@ -17,10 +17,11 @@ import { Button, buttonClass, EmptyState, Input, Select, Skeleton, Textarea, toa
 import { inWorkspace, useWorkspace, workspaceValue } from '../workspace'
 import { ManagerActivity } from './ManagerActivity'
 import { Page } from './Page'
+import { TeamDelivery } from './Team'
 
 export function Manager() {
   return (
-    <Page title="Manager" label="manager" width="narrow">
+    <Page title="Manager" label="manager" width="wide">
       {hosted() ? 'Open Manager on a machine with a local clone.' : <Projects />}
     </Page>
   )
@@ -86,9 +87,19 @@ function Projects() {
             </option>
           ))}
         </Select>
-        <span className="text-xs text-fg-2">Brief and review history saved in this browser</span>
       </div>
-      <Milestone key={storageKey} storageKey={storageKey} project={project} threads={threads.data} />
+      <TeamDelivery
+        key={storageKey}
+        repo={project.repo}
+        scope={scope}
+        defaultAgent={project.default_agent ?? ''}
+        manual={
+          <div className="flex max-w-3xl flex-col gap-5">
+            <p className="text-xs text-fg-2">Brief and review history saved in this browser</p>
+            <Milestone storageKey={storageKey} project={project} threads={threads.data} />
+          </div>
+        }
+      />
     </div>
   )
 }

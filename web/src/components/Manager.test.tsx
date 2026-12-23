@@ -19,9 +19,14 @@ vi.mock('./Page', () => ({ Page: ({ children }: { children: ReactNode }) => chil
 afterEach(() => {
   localStorage.clear()
   navigate.mockClear()
+  vi.unstubAllGlobals()
 })
 
 test('keeps the previous manager and saved brief available after a replacement fails', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 404 })),
+  )
   const project = { repo: 'project', name: 'Project', clone: '/project' } as Project
   const storageKey = 'silt-manager-v1:' + JSON.stringify([null, 'all']) + JSON.stringify(project.repo)
   const brief = {
@@ -51,12 +56,13 @@ test('keeps the previous manager and saved brief available after a replacement f
   }
 
   const firstView = openManager()
+  await screen.findByRole('button', { name: 'Fresh manager' })
   freshManager().started(replacement.id)
   firstView.unmount()
   client.setQueryData(keys.threads, [previous, replacement])
   const replacementView = openManager()
-  expect(screen.getByRole('link', { name: 'Open manager' })).toHaveAttribute('href', '/t/replacement')
-  expect(screen.getByRole('link', { name: 'Previous manager' })).toHaveAttribute('href', '/t/previous')
+  expect(await screen.findByRole('link', { name: 'Open manager' })).toHaveAttribute('href', '/t/replacement')
+  expect(await screen.findByRole('link', { name: 'Previous manager' })).toHaveAttribute('href', '/t/previous')
   expect(screen.queryByRole('alert')).toBeNull()
 
   const failed = { ...replacement, agent_state: 'error' } satisfies ThreadSummary
@@ -72,5 +78,5 @@ test('keeps the previous manager and saved brief available after a replacement f
   replacementView.unmount()
   client.setQueryData(keys.threads, [previous, failed, { ...replacement, id: 'retry' }])
   openManager()
-  expect(screen.getByRole('link', { name: 'Previous manager' })).toHaveAttribute('href', '/t/previous')
+  expect(await screen.findByRole('link', { name: 'Previous manager' })).toHaveAttribute('href', '/t/previous')
 })
