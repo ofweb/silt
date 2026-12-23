@@ -1,1 +1,1 @@
-- Manager groups worker threads by milestone, tracks activity since review and prepares a fresh planning thread from the saved brief.
+- Project Manager adds experimental team delivery for a local Git project. Approve an editable milestone plan, track worker attempts, and review independent verification and a local delivery branch. The browser-local Manual tracker remains available for grouping threads and preparing planning prompts.

@@ -25,6 +25,7 @@ To share threads between machines and people, set up a server: see [Self-hosting
 - [The workspace](web-ui.md)
 - [Working with an agent](working-with-agents.md)
 - [Reviewing an agent's changes](review.md)
+- [Project Manager](project-manager.md)
 - [Auto for every agent](auto.md)
 - [Artifacts](artifacts.md)
 - [Agents asking other agents](asking-agents.md)
