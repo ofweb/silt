@@ -5,8 +5,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 url=$("${SILT:-silt}" open --no-browser)
-SILT_DAEMON_URL="${url%%/#*}"
+fragment=${url#*#}
+if [ "$fragment" = "$url" ] || [ -z "$fragment" ]; then
+  printf 'silt: daemon URL is missing its authentication fragment\n' >&2
+  exit 1
+fi
+authority=${url#*://}
+SILT_DAEMON_URL="${url%%://*}://${authority%%[/?#]*}"
 export SILT_DAEMON_URL
 port="${PORT:-5173}"
-echo "silt: open http://localhost:$port/#${url#*#}"
+printf 'silt: open http://localhost:%s%s#%s\n' "$port" "${1:-/}" "$fragment"
 exec npx vite --port "$port" --strictPort
