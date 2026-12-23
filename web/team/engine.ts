@@ -9,15 +9,23 @@ const decisionReason = 'Awaiting a decision'
 const stale = 'Evidence superseded'
 const integrationProblem = 'Could not assemble the candidate from delivered commits'
 const observeProblem = 'Could not observe the thread'
+const uncertain = 'Launch outcome is uncertain. Check the daemon before retrying.'
 const stopRequested = 'Stop requested'
 const stopProblem = 'Could not stop the thread'
 const budgetProblem = 'The attempt limit has been reached'
 const verifierFailed = 'Verification found issues'
 const correctionEvent = 'Queued an automated correction'
 const deliveryProblem = 'Could not create the local delivery branch'
+const deliveryCheckProblem = 'Could not verify the local delivery branch at the recorded commit'
 
 type DeliveryTeam = Team & { delivery?: { branch: string; commit: string } }
-type DeliveryRuntime = Runtime & { deliver?(team: Team): Promise<string> }
+type EngineRuntime = Runtime & {
+  deliver?(team: Team): Promise<string>
+  recover?(run: Attempt): Promise<string | null>
+  verifyDelivery?(team: Team): Promise<void>
+}
+type EngineAttempt = Attempt & { inputs?: string[] }
+type EngineAction = Action | { type: 'abandon'; attempt: string }
 
 function requireThat(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -113,6 +121,10 @@ function active(run: Attempt) {
   return run.state === 'launching' || run.state === 'working' || run.state === 'waiting'
 }
 
+function unresolved(run: Attempt) {
+  return !run.thread && (active(run) || run.state === 'failed')
+}
+
 function delivered(task: TeamTask) {
   return task.stage === 'delivered' || task.stage === 'verified'
 }
@@ -156,7 +168,7 @@ function pendingStop(run: Attempt) {
 }
 
 function recordStop(run: Attempt, status: string) {
-  run.error = isStale(run) ? `${stale}. ${status}` : status
+  run.error = [isStale(run) ? `${stale}.` : '', run.error.includes(uncertain) ? uncertain : '', status].filter(Boolean).join(' ')
 }
 
 function invalidate(team: DeliveryTeam, clearCandidate: boolean) {
@@ -171,7 +183,7 @@ function invalidate(team: DeliveryTeam, clearCandidate: boolean) {
   }
   for (const run of team.attempts) {
     if ((run.role === 'verifier' || run.role === 'manager') && !isStale(run)) {
-      run.error = pendingStop(run) ? `${stale}. ${run.error}` : stale
+      run.error = pendingStop(run) || unresolved(run) ? `${stale}. ${run.error}` : stale
     }
   }
   if (team.phase === 'review') team.phase = 'running'
@@ -196,6 +208,7 @@ function readyForReview(team: Team) {
 function canLaunch(team: Team, runtime: Runtime) {
   return (
     team.phase !== 'paused' &&
+    !team.attempts.some(unresolved) &&
     !expired(team, runtime) &&
     team.attempts.length < team.objective.maxAttempts &&
     team.attempts.filter(active).length < team.objective.concurrency
@@ -204,6 +217,7 @@ function canLaunch(team: Team, runtime: Runtime) {
 
 function checkLaunch(team: Team, runtime: Runtime) {
   requireThat(team.phase !== 'paused', 'Resume the milestone before launching work')
+  requireThat(!team.attempts.some(unresolved), 'Reconcile the uncertain launch before dispatching work')
   requireThat(!expired(team, runtime), 'The milestone deadline has passed')
   requireThat(team.attempts.length < team.objective.maxAttempts, budgetProblem)
   requireThat(team.attempts.filter(active).length < team.objective.concurrency, 'All run slots are occupied')
@@ -218,22 +232,53 @@ function failRun(team: Team, run: Attempt, message: string) {
     task.reason = message
   }
   if (run.role === 'planner' && team.phase === 'planning') team.phase = 'draft'
+  if (run.role === 'verifier' && team.phase !== 'paused' && allDelivered(team) && currentAttempt(team, 'verifier') === run)
+    team.phase = 'review'
 }
 
 async function uncertainLaunch(team: Team, runtime: Runtime, run: Attempt) {
-  const message = 'Launch outcome is uncertain. Check the daemon before retrying.'
-  failRun(team, run, message)
+  if (run.state === 'launching' && run.error.includes(uncertain) && team.phase === 'paused') return
+  const stop = pendingStop(run) ? stopRequested : ''
+  run.error = [isStale(run) ? `${stale}.` : '', uncertain, stop].filter(Boolean).join(' ')
+  run.state = 'launching'
+  run.updated = runtime.now()
+  const task = team.tasks.find((item) => item.id === run.task)
+  if (task?.stage === 'running') {
+    task.stage = 'blocked'
+    task.reason = uncertain
+  }
   team.phase = 'paused'
-  team.problem = message
-  event(team, runtime, `${run.role} ${run.id}: ${message}`)
+  team.problem = uncertain
+  event(team, runtime, `${run.role} ${run.id}: ${uncertain}`)
   await runtime.save(team)
 }
 
-async function launch(team: Team, runtime: Runtime, role: Role, base: string, task?: TeamTask) {
+async function recoverLaunch(team: Team, runtime: EngineRuntime, run: Attempt): Promise<boolean> {
+  const thread = await runtime.recover?.(run)
+  if (thread === null || thread === undefined) return false
+  requireThat(typeof thread === 'string' && thread.trim(), 'Invalid recovered thread ID')
+  const stop = pendingStop(run)
+  run.thread = thread
+  run.state = 'working'
+  run.updated = runtime.now()
+  run.error = isStale(run) ? stale : ''
+  if (stop) recordStop(run, stopRequested)
+  const task = team.tasks.find((item) => item.id === run.task)
+  if (task?.stage === 'blocked' && task.reason === uncertain) {
+    task.stage = 'running'
+    task.reason = ''
+  }
+  if (!team.attempts.some(unresolved) && team.problem === uncertain) team.problem = ''
+  event(team, runtime, `Recovered ${run.role} run ${run.id}`, run.thread)
+  await runtime.save(team)
+  return true
+}
+
+async function launch(team: Team, runtime: Runtime, role: Role, base: string, task?: TeamTask, resetVerification = false) {
   checkLaunch(team, runtime)
   requireThat(sha.test(base), 'A full Git SHA is required to launch')
   const started = runtime.now()
-  const run: Attempt = {
+  const run: EngineAttempt = {
     id: randomBytes(16).toString('hex'),
     role,
     task: task?.id ?? '',
@@ -247,7 +292,32 @@ async function launch(team: Team, runtime: Runtime, role: Role, base: string, ta
     result: '',
     error: '',
   }
-  const message = prompt(team, run)
+  if (base === team.candidate && (task ? task.depends.length > 0 : role !== 'planner')) {
+    run.inputs = team.tasks.filter(delivered).map(({ id }) => id)
+  }
+  const promptProblem = `Could not build the ${role} prompt. Reduce the size of the milestone input.`
+  let message: string
+  try {
+    const context = resetVerification ? structuredClone(team) : team
+    if (resetVerification) invalidate(context, false)
+    message = prompt(context, run)
+  } catch {
+    const previousPhase = team.phase
+    if (task) {
+      task.stage = 'blocked'
+      task.reason = promptProblem
+    }
+    if (role === 'planner') team.phase = 'draft'
+    if (role === 'verifier' && !readyForReview(team)) team.phase = 'review'
+    if (team.problem !== promptProblem || task || team.phase !== previousPhase) {
+      team.problem = promptProblem
+      event(team, runtime, promptProblem)
+      await runtime.save(team)
+    }
+    return
+  }
+  if (resetVerification) invalidate(team, false)
+  if (team.problem === promptProblem) team.problem = ''
   if (task) {
     task.stage = 'running'
     task.reason = ''
@@ -295,8 +365,8 @@ async function launch(team: Team, runtime: Runtime, role: Role, base: string, ta
 
 function queueStops(team: Team) {
   let changed = false
-  for (const run of team.attempts.filter(active)) {
-    if (pendingStop(run)) continue
+  for (const run of team.attempts) {
+    if ((!active(run) && !unresolved(run)) || pendingStop(run)) continue
     recordStop(run, stopRequested)
     changed = true
   }
@@ -316,11 +386,7 @@ function cancelRun(team: Team, runtime: Runtime, run: Attempt) {
 }
 
 async function stopRuns(team: Team, runtime: Runtime) {
-  for (const run of team.attempts.filter((item) => active(item) && pendingStop(item))) {
-    if (!run.thread) {
-      await uncertainLaunch(team, runtime, run)
-      continue
-    }
+  for (const run of team.attempts.filter((item) => item.thread && active(item) && pendingStop(item))) {
     try {
       await runtime.stop(run)
     } catch {
@@ -416,11 +482,7 @@ function observationReason(state: string, error: unknown) {
 }
 
 async function observeRuns(team: Team, runtime: Runtime) {
-  for (const run of team.attempts.filter(active)) {
-    if (!run.thread) {
-      await uncertainLaunch(team, runtime, run)
-      continue
-    }
+  for (const run of team.attempts.filter((item) => item.thread && active(item))) {
     const observation = await runtime.observe(run).catch(() => undefined)
     if (!observation) {
       if (isStale(run) || pendingStop(run) || run.error === observeProblem) continue
@@ -464,17 +526,31 @@ async function assemble(team: Team, runtime: Runtime) {
   try {
     candidate = await runtime.integrate(team)
     requireThat(typeof candidate === 'string' && sha.test(candidate), 'Invalid candidate SHA')
-  } catch {
-    await problem(team, runtime, integrationProblem)
+  } catch (error) {
+    const details =
+      typeof error === 'object' && error !== null
+        ? (error as { message?: unknown; code?: unknown; name?: unknown; taskId?: unknown; task?: unknown })
+        : { message: error }
+    const message = typeof details.message === 'string' ? details.message.slice(0, 4000) : ''
+    const code = typeof details.code === 'string' ? details.code : ''
+    const name = typeof details.name === 'string' ? details.name : ''
+    const mentioned = message.matchAll(
+      /\b(?:task|(?:integrat(?:e|ing)|merg(?:e|ing))(?:\s+task)?)\s*[:=]?\s+["'`]?([a-zA-Z0-9][a-zA-Z0-9_-]*)/gi,
+    )
+    const ids = [details.taskId, details.task, ...Array.from(mentioned, (match) => match[1])]
+    const task =
+      /conflict/i.test(`${message} ${code} ${name}`) &&
+      team.tasks.find((item) => delivered(item) && slug.test(item.id) && ids.includes(item.id))
+    await problem(team, runtime, task ? `${integrationProblem}: Git conflict in task ${task.id}` : integrationProblem)
     return
   }
   team.candidate = candidate.toLowerCase()
-  if (team.problem === integrationProblem) team.problem = ''
+  if (team.problem.startsWith(integrationProblem)) team.problem = ''
   event(team, runtime, 'Assembled delivered commits')
   await runtime.save(team)
 }
 
-async function deliverCandidate(team: DeliveryTeam, runtime: DeliveryRuntime) {
+async function deliverCandidate(team: DeliveryTeam, runtime: EngineRuntime) {
   if (team.delivery?.commit === team.candidate && team.delivery.branch) return true
   if (!runtime.deliver) {
     await problem(team, runtime, 'Local branch delivery is unavailable')
@@ -528,8 +604,17 @@ ${team.docsReview}`
   await runtime.save(team)
 }
 
-export async function step(team: DeliveryTeam, runtime: DeliveryRuntime): Promise<void> {
+export async function step(team: DeliveryTeam, runtime: EngineRuntime): Promise<void> {
   if (team.phase === 'complete') return
+  await enforceDeadline(team, runtime)
+  for (const run of team.attempts.filter(unresolved)) {
+    await uncertainLaunch(team, runtime, run)
+    try {
+      await recoverLaunch(team, runtime, run)
+    } catch (error) {
+      if (run.thread) throw error
+    }
+  }
   await enforceDeadline(team, runtime)
   await stopRuns(team, runtime)
   await observeRuns(team, runtime)
@@ -583,11 +668,22 @@ function approved(team: Team) {
 }
 
 function resetTask(team: Team, task: TeamTask, stage: 'ready' | 'human') {
+  requireThat(
+    !team.attempts.some((run) => run.task === task.id && unresolved(run)),
+    'Reconcile the uncertain launch before reassigning this task',
+  )
   if (delivered(task)) {
+    const uses = new Map<string, string[]>()
+    for (const item of team.tasks) {
+      const attempt: EngineAttempt | undefined = team.attempts.findLast((run) => run.role === 'worker' && run.task === item.id)
+      if (attempt?.inputs && (active(attempt) || unresolved(attempt) || (delivered(item) && attempt.state === 'finished'))) {
+        uses.set(item.id, attempt.inputs)
+      }
+    }
     const downstream = new Set([task.id])
     function findDependents(id: string) {
       for (const item of team.tasks) {
-        if (downstream.has(item.id) || !item.depends.includes(id)) continue
+        if (downstream.has(item.id) || !(item.depends.includes(id) || uses.get(item.id)?.includes(id))) continue
         downstream.add(item.id)
         findDependents(item.id)
       }
@@ -596,7 +692,12 @@ function resetTask(team: Team, task: TeamTask, stage: 'ready' | 'human') {
     requireThat(
       !team.tasks.some(
         (item) =>
-          item !== task && downstream.has(item.id) && (delivered(item) || item.stage === 'running' || item.stage === 'human'),
+          item !== task &&
+          downstream.has(item.id) &&
+          (delivered(item) ||
+            item.stage === 'running' ||
+            item.stage === 'human' ||
+            team.attempts.some((run) => run.task === item.id && unresolved(run))),
       ),
       'Release, retry, or stop dependent work before reopening this task',
     )
@@ -607,7 +708,20 @@ function resetTask(team: Team, task: TeamTask, stage: 'ready' | 'human') {
   task.commit = ''
 }
 
-export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryRuntime): Promise<void> {
+async function checkDelivery(team: DeliveryTeam, runtime: EngineRuntime) {
+  try {
+    await runtime.verifyDelivery?.(team)
+  } catch {
+    const changed = team.reviewed !== 0
+    team.reviewed = 0
+    if (changed && team.problem === deliveryCheckProblem) await runtime.save(team)
+    else await problem(team, runtime, deliveryCheckProblem)
+    throw new Error(deliveryCheckProblem)
+  }
+  if (team.problem === deliveryCheckProblem) team.problem = ''
+}
+
+export async function act(team: DeliveryTeam, action: EngineAction, runtime: EngineRuntime): Promise<void> {
   requireThat(action && typeof action === 'object', 'Invalid action')
   requireThat(team.phase !== 'complete', 'The milestone is complete')
   let message: string
@@ -661,18 +775,20 @@ export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryR
       requireThat(team.phase === 'paused', 'The milestone is not paused')
       requireThat(!expired(team, runtime), 'Extend the deadline before resuming')
       requireThat(
-        !team.attempts.some((run) => active(run) && (!run.thread || pendingStop(run))),
+        !team.attempts.some((run) => unresolved(run) || (active(run) && pendingStop(run))),
         'Resolve outstanding launch or stop requests before resuming',
       )
-      if (team.deadline) team.phase = team.verification ? 'review' : 'running'
-      else if (team.attempts.some((run) => run.role === 'planner' && active(run))) team.phase = 'planning'
+      if (team.deadline) {
+        const verifier = currentAttempt(team, 'verifier')
+        team.phase = team.verification || verifier?.state === 'failed' ? 'review' : 'running'
+      } else if (team.attempts.some((run) => run.role === 'planner' && active(run))) team.phase = 'planning'
       else team.phase = team.plan && team.tasks.length ? 'proposed' : 'draft'
       team.problem = ''
       message = 'Resumed launches'
       break
     case 'stop':
       requireThat(team.phase !== 'draft', 'There is no work to stop')
-      if (team.phase !== 'paused' || team.attempts.some(active)) {
+      if (team.phase !== 'paused' || team.attempts.some((run) => active(run) || unresolved(run))) {
         team.phase = 'paused'
         queueStops(team)
         event(team, runtime, 'Requested stop and paused launches')
@@ -680,6 +796,31 @@ export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryR
         await stopRuns(team, runtime)
       }
       return
+    case 'abandon': {
+      const run = team.attempts.find(({ id }) => id === action.attempt)
+      requireThat(run && unresolved(run), 'Only an unresolved launch can be abandoned')
+      await enforceDeadline(team, runtime)
+      await uncertainLaunch(team, runtime, run)
+      let recovered: boolean
+      try {
+        recovered = await recoverLaunch(team, runtime, run)
+      } catch (error) {
+        if (run.thread) throw error
+        throw new Error('Could not check for the unresolved thread')
+      }
+      if (recovered) {
+        await stopRuns(team, runtime)
+        throw new Error('The launch was reconciled with an existing thread')
+      }
+      run.state = 'cancelled'
+      run.updated = runtime.now()
+      run.error = isStale(run) ? `${stale}. Launch abandoned after human check` : 'Launch abandoned after human check'
+      const task = team.tasks.find((item) => item.id === run.task)
+      if (task?.stage === 'blocked' && task.reason === uncertain) task.reason = run.error
+      if (!team.attempts.some(unresolved) && team.problem === uncertain) team.problem = ''
+      message = `Human acknowledged and abandoned ${run.role} launch ${run.id}`
+      break
+    }
     case 'claim': {
       approved(team)
       const task = taskById(team, action.task)
@@ -801,8 +942,7 @@ export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryR
       checkLaunch(team, runtime)
       await assemble(team, runtime)
       requireThat(team.candidate, integrationProblem)
-      invalidate(team, false)
-      await launch(team, runtime, 'verifier', team.candidate)
+      await launch(team, runtime, 'verifier', team.candidate, undefined, true)
       return
     }
     case 'brief':
@@ -821,6 +961,7 @@ export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryR
         'Delivery, current evidence, and resolved decisions are required',
       )
       if (team.reviewed) return
+      await checkDelivery(team, runtime)
       team.reviewed = runtime.now()
       message = 'Human reviewed the candidate'
       break
@@ -829,7 +970,8 @@ export async function act(team: DeliveryTeam, action: Action, runtime: DeliveryR
         readyForReview(team) && team.delivery?.commit === team.candidate && team.reviewed && !openDecision(team),
         'Review current verification evidence and resolve decisions first',
       )
-      requireThat(!team.attempts.some(active), 'Finish or stop active runs before completing')
+      requireThat(!team.attempts.some((run) => active(run) || unresolved(run)), 'Finish or stop active runs before completing')
+      await checkDelivery(team, runtime)
       team.phase = 'complete'
       message = 'Human completed the milestone'
       break

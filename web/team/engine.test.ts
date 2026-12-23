@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test, { before } from 'node:test'
-import type { Launch, Observation, PlanTask, Runtime, Team } from '../src/teamContract.ts'
+import type { Attempt, Launch, Observation, PlanTask, Runtime, Team } from '../src/teamContract.ts'
 
 // Keep the state-machine tests independent of prompt wording and result encoding.
 const context = `data:text/javascript,${encodeURIComponent(`
-  export const prompt = (team, run) => JSON.stringify({ team, run });
+  export const prompt = (team, run) => {
+    if (team.documents.some(doc => doc.text === 'over limit')) throw Error('private prompt contents');
+    return JSON.stringify({ team, run });
+  };
   export const parseResult = (_role, text) => JSON.parse(text);
 `)}`
 const hooks = registerHooks({
@@ -81,6 +84,12 @@ function fixture(maxAttempts = 20) {
     launchFails: false,
     stopFails: false,
     deliveryFails: false,
+    deliveryCheckFails: false,
+    integrationError: null as Error | null,
+    documentText: 'Milestone context',
+    recovered: new Map<string, string>(),
+    recoveries: [] as string[],
+    deliveryChecks: [] as string[],
     launches: [] as Launch[],
     stops: [] as string[],
     integrated: [] as string[][],
@@ -89,7 +98,11 @@ function fixture(maxAttempts = 20) {
     snapshots: [] as Team[],
   }
   const results = new Map<string, Observation>()
-  const runtime: Runtime & { deliver(team: Team): Promise<string> } = {
+  const runtime: Runtime & {
+    deliver(team: Team): Promise<string>
+    recover(run: Attempt): Promise<string | null>
+    verifyDelivery(team: Team): Promise<void>
+  } = {
     now: () => control.now,
     async save(value) {
       value.rev++
@@ -104,6 +117,10 @@ function fixture(maxAttempts = 20) {
       if (control.launchFails) throw new Error('hidden credential')
       return `thread-${request.id}`
     },
+    async recover(run) {
+      control.recoveries.push(run.id)
+      return control.recovered.get(run.id) ?? null
+    },
     async observe(run) {
       return results.get(run.thread) ?? { state: 'working', result: '', error: '' }
     },
@@ -116,15 +133,20 @@ function fixture(maxAttempts = 20) {
     },
     async integrate(value) {
       control.integrated.push(value.tasks.filter((item) => item.stage === 'delivered').map((item) => item.commit))
+      if (control.integrationError) throw control.integrationError
       return control.candidate
     },
     async documents() {
-      return [{ path: 'README.md', revision: base, text: 'Milestone context' }]
+      return [{ path: 'README.md', revision: base, text: control.documentText }]
     },
     async deliver(value) {
       control.deliveries.push(value.candidate)
       if (control.deliveryFails) throw new Error('hidden credential')
       return 'silt/delivery'
+    },
+    async verifyDelivery(value) {
+      control.deliveryChecks.push(value.candidate)
+      if (control.deliveryCheckFails) throw new Error('hidden credential')
     },
   }
   function result(payload: object, index = -1) {
@@ -257,18 +279,75 @@ test('a waiting run remains visible when paused and deadline stop is durable', a
   assert.deepEqual(control.stops, [run.thread, run.thread])
 })
 
-test('a recovered reservation without a thread is never dispatched again', async () => {
+test('reconciles an exact reservation on tick without relaunching it', async () => {
+  const { team, runtime, control, approve, results } = fixture()
+  await approve([spec('a')])
+  control.launchFails = true
+  await step(team, runtime)
+  const run = team.attempts.at(-1)!
+  assert.equal(team.phase, 'paused')
+  assert.equal(run.state, 'launching')
+  assert.equal(team.tasks[0].stage, 'blocked')
+  assert.match(team.problem, /uncertain/)
+  assert.deepEqual(control.recoveries, [])
+  await step(team, runtime)
+  assert.deepEqual(control.recoveries, [run.id])
+  await assert.rejects(act(team, { type: 'resume' }, runtime), /outstanding/)
+  await assert.rejects(act(team, { type: 'retry', task: 'a' }, runtime), /uncertain/)
+  control.recovered.set(run.id, 'exact-worker-thread')
+  results.set('exact-worker-thread', {
+    state: 'finished',
+    result: JSON.stringify({ summary: 'Recovered work', commit }),
+    error: '',
+  })
+  await step(team, runtime)
+  assert.equal(team.phase, 'paused')
+  assert.equal(run.thread, 'exact-worker-thread')
+  assert.equal(team.tasks[0].stage, 'delivered')
+  assert.equal(control.launches.length, 2)
+  await assert.rejects(act(team, { type: 'abandon', attempt: run.id }, runtime), /unresolved/)
+})
+
+for (const stop of ['action', 'deadline'] as const) {
+  test(`persists ${stop} stop intent until a threadless launch is recovered`, async () => {
+    const { team, runtime, control, approve } = fixture()
+    await approve([spec('a')])
+    await step(team, runtime)
+    const recovered = structuredClone(control.snapshots.findLast((snapshot) => snapshot.attempts.at(-1)?.state === 'launching')!)
+    const run = recovered.attempts.at(-1)!
+    if (stop === 'action') await act(recovered, { type: 'stop' }, runtime)
+    else control.now = recovered.deadline
+    await step(recovered, runtime)
+    assert.deepEqual(control.stops, [])
+    assert.equal(recovered.phase, 'paused')
+    assert.match(run.error, /Stop requested/)
+    control.recovered.set(run.id, 'recovered-for-stop')
+    await step(recovered, runtime)
+    assert.equal(run.state, 'cancelled')
+    assert.deepEqual(control.stops, ['recovered-for-stop'])
+    assert.equal(recovered.tasks[0].stage, 'blocked')
+    assert.equal(control.launches.length, 2)
+  })
+}
+
+test('abandon acknowledges a missing thread and leaves reassignment explicit', async () => {
   const { team, runtime, control, approve } = fixture()
   await approve([spec('a')])
+  control.launchFails = true
   await step(team, runtime)
-  const recovered = structuredClone(control.snapshots.findLast((snapshot) => snapshot.attempts.at(-1)?.state === 'launching')!)
-  await step(recovered, runtime)
-  assert.equal(recovered.phase, 'paused')
-  assert.match(recovered.problem, /uncertain/)
-  assert.equal(recovered.tasks[0].stage, 'blocked')
-  await act(recovered, { type: 'resume' }, runtime)
-  await step(recovered, runtime)
+  const run = team.attempts.at(-1)!
+  await act(team, { type: 'abandon', attempt: run.id }, runtime)
+  assert.equal(team.phase, 'paused')
+  assert.equal(run.state, 'cancelled')
+  assert.equal(team.tasks[0].stage, 'blocked')
+  await act(team, { type: 'resume' }, runtime)
+  await step(team, runtime)
   assert.equal(control.launches.length, 2)
+  await act(team, { type: 'retry', task: 'a' }, runtime)
+  control.launchFails = false
+  await step(team, runtime)
+  assert.equal(control.launches.length, 3)
+  assert.notEqual(team.attempts.at(-1)?.id, run.id)
 })
 
 test('decisions gate only affected work and supersede any in-flight verification', async () => {
@@ -311,4 +390,84 @@ test('the planner consumes attempt budget and exhausted scheduling does not chur
   await act(team, { type: 'extend', attempts: 1, minutes: 0 }, runtime)
   await step(team, runtime)
   assert.equal(control.launches.at(-1)?.role, 'worker')
+})
+
+test('reopening a combined candidate input requires reopening its consumers first', async () => {
+  const { team, runtime, control, result, approve } = fixture()
+  await approve([spec('a'), spec('b'), spec('c', ['a']), spec('d', ['c'])])
+  for (const id of ['a', 'b']) {
+    await act(team, { type: 'claim', task: id }, runtime)
+    await act(team, { type: 'deliver', task: id, commit, evidence: `Delivered ${id}` }, runtime)
+  }
+  await step(team, runtime)
+  const c: Attempt & { inputs?: string[] } = team.attempts.at(-1)!
+  assert.equal(c.task, 'c')
+  assert.deepEqual(c.inputs, ['a', 'b'])
+  assert.equal(c.base, firstCandidate)
+  await assert.rejects(act(team, { type: 'retry', task: 'b' }, runtime), /dependent work/)
+  result({ summary: 'Delivered c', commit })
+  control.candidate = secondCandidate
+  await step(team, runtime)
+  assert.equal(team.attempts.at(-1)?.task, 'd')
+  await assert.rejects(act(team, { type: 'claim', task: 'b' }, runtime), /dependent work/)
+  await act(team, { type: 'stop' }, runtime)
+  await act(team, { type: 'retry', task: 'c' }, runtime)
+  await act(team, { type: 'retry', task: 'b' }, runtime)
+  assert.equal(team.tasks[1].stage, 'ready')
+})
+
+test('reports prompt build failures without reserving or dispatching a run', async () => {
+  const { team, runtime, control } = fixture()
+  control.documentText = 'over limit'
+  await act(team, { type: 'plan' }, runtime)
+  assert.equal(team.phase, 'draft')
+  assert.match(team.problem, /planner prompt/)
+  assert.doesNotMatch(JSON.stringify(team), /private prompt contents/)
+  assert.equal(team.attempts.length, 0)
+  assert.equal(control.launches.length, 0)
+})
+
+test('reports a sanitized conflict task and leaves failed verification open for retry', async () => {
+  const { team, runtime, control, approve, results } = fixture()
+  await approve([spec('a')])
+  await act(team, { type: 'claim', task: 'a' }, runtime)
+  await act(team, { type: 'deliver', task: 'a', commit, evidence: 'Delivered a' }, runtime)
+  control.integrationError = new Error('Merge conflict integrating task a in /private/secret-file')
+  await step(team, runtime)
+  assert.match(team.problem, /Git conflict in task a$/)
+  assert.doesNotMatch(JSON.stringify(team), /secret-file/)
+  control.integrationError = null
+  await step(team, runtime)
+  assert.equal(team.problem, '')
+  const verifier = team.attempts.at(-1)!
+  results.set(verifier.thread, { state: 'failed', result: '', error: 'checkout failed' })
+  await step(team, runtime)
+  assert.equal(team.phase, 'review')
+  await act(team, { type: 'verify' }, runtime)
+  assert.equal(control.launches.at(-1)?.role, 'verifier')
+  assert.notEqual(team.attempts.at(-1)?.id, verifier.id)
+})
+
+test('verifies recorded delivery before acknowledgement and completion without redelivery', async () => {
+  const { team, runtime, control, result, approve } = fixture(2)
+  await approve([spec('a')])
+  await act(team, { type: 'claim', task: 'a' }, runtime)
+  await act(team, { type: 'deliver', task: 'a', commit, evidence: 'Delivered a' }, runtime)
+  await step(team, runtime)
+  result(pass)
+  await step(team, runtime)
+  control.deliveryCheckFails = true
+  await assert.rejects(act(team, { type: 'reviewed' }, runtime), /recorded commit/)
+  assert.equal(team.reviewed, 0)
+  assert.equal(team.delivery?.commit, firstCandidate)
+  control.deliveryCheckFails = false
+  await act(team, { type: 'reviewed' }, runtime)
+  assert.equal(team.reviewed, control.now)
+  control.deliveryCheckFails = true
+  await assert.rejects(act(team, { type: 'complete' }, runtime), /recorded commit/)
+  assert.equal(team.reviewed, 0)
+  assert.equal(team.phase, 'review')
+  await step(team, runtime)
+  assert.deepEqual(control.deliveries, [firstCandidate])
+  assert.deepEqual(control.deliveryChecks, [firstCandidate, firstCandidate, firstCandidate])
 })
