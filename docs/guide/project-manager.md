@@ -4,7 +4,7 @@ Project Manager is an experimental web view for delivering a milestone with Silt
 
 ## Start the Manager
 
-Use the installed `silt` on your `PATH` and an agent already configured in Silt. With Node 22 or newer and the web dependencies and [WASM bindings](../contributing.md) in place, run this from the root of this worktree.
+You need Node.js 22.22 or newer, the web dependencies, and the [WASM bindings](../contributing.md). Use the installed `silt` on your `PATH` and an agent already configured in Silt. Run this from the root of this worktree.
 
 ```sh
 pnpm -C web dev:manager
@@ -26,7 +26,7 @@ For a first task, pick a test clone with a `README.md`. Set the outcome to “Fi
 
 Workers use isolated checkouts and report local commit SHAs with evidence. Manager assembles their commits and starts a separate verifier thread against the candidate revision. You can choose a different verifier agent. Give it checks it can rerun and review its findings against your original criteria, including **Documentation review**. Failed checks can trigger up to two automated corrections within the run budget.
 
-In **Morning briefing**, check **Milestone evidence** and open the worker and verifier threads to inspect the diff and check results. **Request fresh briefing** uses another attempt. A passing candidate is eligible for a dedicated local `delivery/<milestone-id>` branch. Confirm the branch and revision shown there before selecting **Mark reviewed**, then **Close milestone**. Merging, pushing, and deploying are manual steps. In this experimental revision, a verifier-result format mismatch can block branch creation after a reported pass.
+When verification passes and all decisions are resolved, Manager automatically creates the local `delivery/<milestone-id>` branch at the verified revision. In **Morning briefing**, check the branch and revision under **Milestone evidence**. Open the worker and verifier threads to inspect the diff and check results. **Request fresh briefing** uses another attempt. When you're satisfied, select **Mark reviewed**, then **Close milestone**. Merging, pushing, and deploying are manual steps.
 
 ## Handle interruptions
 
