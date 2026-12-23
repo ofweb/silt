@@ -1,5 +1,7 @@
 # Project Manager
 
+See the [workspace design notes](../research/project-manager.md) for goals and open questions.
+
 Project Manager is an experimental web view for delivering a milestone with Silt agents. Use it for a small change with clear acceptance checks and a diff you can review yourself. **Manual tracker** groups existing threads and prepares a planning prompt when you want to coordinate the work yourself.
 
 ## Start the Manager

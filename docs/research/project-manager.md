@@ -1,0 +1,39 @@
+# A personal engineering workspace
+
+Discussion notes, 23 December 2026. These goals guide exploration. We have yet to choose an architecture or authorise implementation.
+
+## Where the experiment stands
+
+The [Project Manager guide](../guide/project-manager.md) describes the experiment at `444f0e19`. A person approves a plan for one milestone in a local Git project. Manager tracks attempts, assembles commits, requests independent verification and prepares a morning briefing. Closing the browser leaves coordination running. Stopping Manager halts coordination while workers may continue.
+
+The earlier review of [personal at 25b21222](https://github.com/ofweb/silt/tree/25b21222) found two ways to delegate. Cancelling a caller can stop its asks. A script can instead start an independent thread and monitor it by ID. The experiment already uses attempt labels to find workers after an uncertain launch.
+
+## Goals
+
+- **Server ownership.** The server keeps authoritative workspace state. Closing a client leaves work running. If the laptop also executes work, powering it off removes that capacity. Show the last confirmed checkpoint and flag any missing files.
+- **Projects.** A project can span several repositories or have none. It owns direction, roadmap, architecture, decisions, vocabulary, conversations, work, agent responsibilities, automations and access to environments.
+- **Conversation continuity.** Switch between voice and text, devices and providers. A fresh session should recover the open question, evidence and prior decisions. Keep proposals distinct from commitments.
+- **Independent work.** Conversations can start, inspect, redirect or cancel work. Preserve its objective, authority, progress and evidence across attempts. A standing responsibility can generate many assignments.
+- **Reasoning and execution.** Choose the model, harness and execution environment independently where supported. A hosted service may bundle all three.
+- **Programmatic access.** Expose every UI action to authorised clients and automations under the same rules. Support passive, reactive and proactive behaviour per responsibility. GitHub events, email and shared files are examples. An event grants no authority.
+- **Native tools.** Prefer each model’s familiar harness, shell, editor and search tools. Use Silt’s sandbox to constrain access. Add workspace tools for capabilities the harness lacks.
+
+## Working preferences
+
+Use existing subscriptions and native harnesses first. Keep agy for Google AI Pro. Explore hosted environments for agy, Claude and Codex. Check unattended access, credentials, skills, transfers, cancellation, costs and result retrieval before relying on any provider. A targeted Codex fork such as Qudiks is an option if a specific limitation warrants the maintenance.
+
+Separate reasoning and execution at task boundaries when remote tools fall short. For example, a hosted agent can propose a patch, a build server can compile it and a hardware bench can test it. A fresh reviewer needs the exact revision and measurements.
+
+A manager should retrieve the rationale behind decisions and challenge reversals, including the owner’s. Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
+
+## Tests for the design
+
+1. Close the laptop with an unresolved design question and local edits. Continue by voice, commission research and decide by phone. Overnight, advance authorised work from accessible files. Keep heavy computation off the bedroom NUC. In the morning, show verified results, failures, drift and decisions across projects.
+2. Return after six months. Recover the purpose, design and trade-offs from a few short documents.
+3. Work directly with one agent on one project without planning a milestone.
+
+## Open questions
+
+- **Standing authority.** If asked to keep repositories tidy, may the manager inspect, propose, archive or delete? What evidence permits each action? What happens when a checkout is offline?
+- **Ownership.** Should the server absorb the experimental Manager or should a separate coordinator use Silt as a worker? Compare recovery, duplicate state and the ongoing cost of rebasing the fork.
+- **Context.** What must a fresh manager know to explain a result, distinguish a suggestion from a decision and recognise stale instructions?
