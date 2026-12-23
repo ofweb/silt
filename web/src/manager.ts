@@ -85,10 +85,9 @@ export function managerPrompt(brief: Brief, team: ThreadSummary[]) {
     brief.notes && 'Decisions, evidence and open questions\n' + brief.notes,
     'Check project guidance, decisions, Git and live worker state before assigning work. Avoid duplicate assignments. Choose the appropriate agent and base revision. For each authorised worker use silt thread new with --agent, --base, --prompt-file, --isolated and --label origin=' +
       brief.origin +
-      '. Report blockers if Silt is unavailable.',
+      '. If Silt is unavailable or the sandbox or permissions prevent it from launching workers, return the proposed assignments to me for dispatch. Never bypass sandbox or permission controls.',
     brief.manager && 'Previous manager thread for reference: ' + brief.manager,
     roster.length && 'Existing worker threads (activity only, verify results independently)\n' + roster.join('\n'),
-    'First review the current work and propose a plan. Wait for my agreement before starting or changing work.',
   ]
     .filter(Boolean)
     .join('\n\n')

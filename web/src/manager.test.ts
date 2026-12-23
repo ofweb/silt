@@ -42,12 +42,20 @@ test('reconstruct the three groups in the NUC release, scoped to project and wor
     'worker-34',
     'Install',
     'ADR 4',
-    'Wait for my agreement',
     'Rehearse rollback',
     'Do not deploy',
     '--label origin=nuc-m1',
   ])
     expect(prompt).toContain(item)
+})
+
+test('the editable brief returns blocked worker assignments for manual dispatch', () => {
+  const prompt = managerPrompt(brief, [])
+  expect(prompt).not.toContain('Wait for my agreement')
+  expect(prompt).toContain(
+    'the sandbox or permissions prevent it from launching workers, return the proposed assignments to me for dispatch',
+  )
+  expect(prompt).toContain('Never bypass sandbox or permission controls.')
 })
 
 test('rejects invalid labels before building worker instructions', () => {

@@ -16,7 +16,17 @@ import {
   type SandboxChoice,
   type WorkspaceView,
 } from '../api'
-import { agentRefused, capOf, modeRefused, presetRefused, rulesLine, serverLine, within, workspaceOf } from '../rules'
+import {
+  PRESET_LABELS,
+  agentRefused,
+  capOf,
+  modeRefused,
+  presetRefused,
+  rulesLine,
+  serverLine,
+  within,
+  workspaceOf,
+} from '../rules'
 import { useNow } from '../now'
 import { isMulti, projectName, shortPath } from '../projects'
 import { keys, message } from '../query'
@@ -68,6 +78,8 @@ const DRAFTS_KEY = 'silt-stashed-prompts'
 const savedAt = () => Date.now()
 const LAST_PROJECT_KEY = 'silt-last-project'
 const MODE_KEY = 'silt-mode:'
+const MANAGER_PLAN_INSTRUCTIONS =
+  'First review the current work and propose a plan. Wait for my agreement before starting or changing work.'
 
 /** Where a new thread's agent works (ADR 0044): the clone itself, a checkout of its own, or a cloud session. */
 type Where = 'local' | 'worktree' | 'cloud'
@@ -1030,12 +1042,12 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
   const accounts = useAccounts().data
   const [chosenAccount, setAccount] = useState<string>()
   const account = pickAccount(accounts, agent, workspace, chosenAccount)
-  const wanted: Preset =
-    chosenPreset ??
-    (handoff ? 'plan' : undefined) ??
-    PRESETS.find((choice) => choice.id === defaults?.default_preset)?.id ??
-    workspace?.workspace.defaults.preset ??
-    'ask_before_commands'
+  const wanted: Preset = handoff
+    ? 'plan'
+    : (chosenPreset ??
+      PRESETS.find((choice) => choice.id === defaults?.default_preset)?.id ??
+      workspace?.workspace.defaults.preset ??
+      'ask_before_commands')
   const sandboxed = sandbox ? sandbox.on : undefined
   const cap = workspace && capOf(workspace.effective, sandboxed)
   const capped: Preset = within(wanted, cap) ? wanted : cap!
@@ -1052,7 +1064,9 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
     account,
   )
   const modes = seen?.modes?.available
-  const settings = startSettings(seen?.settings ?? [], modes)
+  const settings = startSettings(seen?.settings ?? [], modes).filter(
+    (setting) => !handoff || (setting.category !== 'mode' && setting.category !== 'permissions'),
+  )
   const agentDefaults = workspace?.workspace.defaults.agents?.[agent]
   const settingValue = (setting: AgentSetting) =>
     startingValue(setting, chosenSettings[setting.id], agentDefaults?.settings?.[setting.id])
@@ -1060,7 +1074,7 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
   // One without an auto mode has Silt check its commands on Auto (ADR 0132).
   const refusedPreset = (id: Preset) => presetRefused(workspace, id, sandboxed)
   const preset: Preset = refusedPreset(capped) && capped === 'auto' ? 'ask_before_commands' : capped
-  const own = ownModes(seen?.modes)
+  const own = handoff ? [] : ownModes(seen?.modes)
   const inOwn = own.find((mode) => mode.id === chosenMode)?.id
   const refusedOwn = (mode: string) => modeRefused(workspace, agent, mode, sandboxed)
   const { attached, add, remove, clear, busy, failure } = useAttachments()
@@ -1181,6 +1195,7 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
         .finally(() => setStarting(false))
       return
     }
+    const firstPrompt = handoff ? `${prompt.trimEnd()}\n\n${MANAGER_PLAN_INSTRUCTIONS}` : prompt.trim() ? prompt : null
     setStarting(true)
     api
       .startAgent(
@@ -1201,7 +1216,7 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
           settings: settings.map((setting) => [setting.id, settingValue(setting)]),
           preset,
           visibility: null,
-          prompt: prompt.trim() ? prompt : null,
+          prompt: firstPrompt,
           plan: Boolean(handoff),
           attachments: attached,
           sandbox,
@@ -1215,10 +1230,10 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
           handoff?.started(thread)
           mcp.reset()
           // The agent takes the first prompt once it's up, seconds later; the thread shows it as sent meanwhile.
-          if (!background && prompt.trim())
+          if (!background && firstPrompt)
             addSending(
               thread,
-              prompt,
+              firstPrompt,
               attached.map((file) => file.name),
               0,
             )
@@ -1314,11 +1329,15 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
             value={prompt}
             onChange={setPrompt}
             onSend={send}
-            onCycle={() => {
-              const next = nextPermission(preset, inOwn, own, refusedPreset, refusedOwn)
-              if (next?.mode !== undefined) chooseMode(next.mode)
-              else if (next) setPreset(next.preset)
-            }}
+            onCycle={
+              handoff
+                ? undefined
+                : () => {
+                    const next = nextPermission(preset, inOwn, own, refusedPreset, refusedOwn)
+                    if (next?.mode !== undefined) chooseMode(next.mode)
+                    else if (next) setPreset(next.preset)
+                  }
+            }
             placeholder={
               chosenWhere === 'cloud'
                 ? 'Describe the task for the cloud session.'
@@ -1391,24 +1410,28 @@ function NewThreadForm({ search, handoff }: { search: NewThreadSearch; handoff?:
                     choices.isSuccess && <span className="px-2 text-xs text-fg-2">No agent found</span>
                   )}
                   {update.badge}
-                  <PermissionChip
-                    checked={checkedBySilt(modes)}
-                    value={preset}
-                    onChange={setPreset}
-                    refused={refusedPreset}
-                    own={
-                      own.length > 0
-                        ? {
-                            agent,
-                            name: agentName,
-                            modes: own,
-                            mode: inOwn,
-                            onMode: chooseMode,
-                            refused: refusedOwn,
-                          }
-                        : undefined
-                    }
-                  />
+                  {handoff ? (
+                    <span className="px-2 text-xs text-fg-2">Permissions · {PRESET_LABELS[preset]}</span>
+                  ) : (
+                    <PermissionChip
+                      checked={checkedBySilt(modes)}
+                      value={preset}
+                      onChange={setPreset}
+                      refused={refusedPreset}
+                      own={
+                        own.length > 0
+                          ? {
+                              agent,
+                              name: agentName,
+                              modes: own,
+                              mode: inOwn,
+                              onMode: chooseMode,
+                              refused: refusedOwn,
+                            }
+                          : undefined
+                      }
+                    />
+                  )}
                   <AgentSettings
                     settings={settings}
                     value={settingValue}
