@@ -14,6 +14,7 @@ const field = 'flex min-w-0 flex-col gap-1'
 const actions = 'flex flex-wrap items-center gap-2'
 const active = (run: Attempt) => ['launching', 'working', 'waiting'].includes(run.state)
 const delivered = (task: TeamTask) => task.stage === 'delivered' || task.stage === 'verified'
+const attemptBudget = 'The attempt limit counts every planner, worker, verifier and briefing run, including retries.'
 const phases: Record<Phase, string> = {
   draft: 'Draft',
   planning: 'Planning',
@@ -124,7 +125,8 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
   const { team, now, machines } = view
   const [editor, edit] = useState<'objective' | 'new' | null>(null)
   if (!team) return <ObjectiveEditor defaultAgent={defaultAgent} busy={busy} send={send} />
-  const runControls = ['planning', 'running', 'paused'].includes(team.phase)
+  const runControls = ['planning', 'running', 'paused', 'review'].includes(team.phase)
+  const proposal = team.attempts.findLast((run) => run.role === 'planner')?.id ?? team.plan
   const done = team.tasks.filter(delivered).length
   return (
     <>
@@ -134,14 +136,16 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
             <Tag tone={team.phase === 'complete' ? 'ok' : team.phase === 'paused' ? 'warn' : 'accent'}>{phases[team.phase]}</Tag>
             <h2 className="mt-2 text-xl font-medium wrap-anywhere">{team.objective.outcome}</h2>
           </div>
-          {team.phase === 'draft' && (
+          {(team.phase === 'draft' || team.phase === 'proposed') && (
             <div className={actions}>
               <Button disabled={busy} onClick={() => edit('objective')}>
                 Edit objective
               </Button>
-              <Button variant="primary" disabled={busy || !!editor} onClick={() => void send({ type: 'plan' })}>
-                Request manager plan
-              </Button>
+              {team.phase === 'draft' && (
+                <Button variant="primary" disabled={busy || !!editor} onClick={() => void send({ type: 'plan' })}>
+                  Request manager plan
+                </Button>
+              )}
             </div>
           )}
           {team.phase === 'complete' && (
@@ -214,6 +218,7 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
         <ObjectiveEditor
           key={editor}
           objective={editor === 'objective' ? team.objective : undefined}
+          replacesProposal={team.phase === 'proposed'}
           defaultAgent={defaultAgent}
           busy={busy}
           send={send}
@@ -225,7 +230,11 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
           The planner is preparing a proposal for your approval.
         </p>
       )}
-      {team.phase === 'proposed' && <PlanEditor team={team} machines={machines} busy={busy} send={send} />}
+      {team.phase === 'proposed' && (
+        <div hidden={editor === 'objective'}>
+          <PlanEditor key={proposal} team={team} machines={machines} busy={busy} send={send} />
+        </div>
+      )}
       {team.phase !== 'proposed' && team.tasks.length > 0 && (
         <section className="min-w-0">
           <h3 className="mb-2 text-base font-medium">Tasks</h3>
@@ -257,12 +266,14 @@ function Delivery({ view, defaultAgent, busy, send }: { view: TeamView; defaultA
 
 function ObjectiveEditor({
   objective,
+  replacesProposal = false,
   defaultAgent,
   busy,
   send,
   close,
 }: {
   objective?: Objective
+  replacesProposal?: boolean
   defaultAgent: string
   busy: boolean
   send: Send
@@ -283,7 +294,7 @@ function ObjectiveEditor({
       preset: 'ask_before_commands',
       concurrency: 1,
       minutes: 60,
-      maxAttempts: 6,
+      maxAttempts: 12,
     }),
     ...draft,
   }
@@ -303,6 +314,9 @@ function ObjectiveEditor({
         <h2 className="text-lg font-medium">{objective ? 'Edit objective' : 'Start a team milestone'}</h2>
         {!objective && (
           <p className="mt-1 text-fg-2">Define what to deliver, then approve the manager’s plan before work starts.</p>
+        )}
+        {replacesProposal && (
+          <p className="mt-1 text-fg-2">Saving changes returns the milestone to draft so you can request a new plan.</p>
         )}
       </div>
       <label className={field}>
@@ -384,6 +398,7 @@ function ObjectiveEditor({
           </label>
         ))}
       </div>
+      <p className="text-xs text-fg-2">{attemptBudget}</p>
       <div className={actions}>
         <Button
           type="submit"
@@ -405,6 +420,7 @@ function ObjectiveEditor({
 type PlanRow = Omit<PlanTask, 'depends'> & { dependencies: string; key: number }
 
 function PlanEditor({ team, machines, busy, send }: { team: Team; machines: string[]; busy: boolean; send: Send }) {
+  const budgetId = useId()
   const [draft, setDraft] = useState<PlanRow[]>()
   const [error, setError] = useState('')
   const rows =
@@ -418,6 +434,9 @@ function PlanEditor({ team, machines, busy, send }: { team: Team; machines: stri
       dependencies: depends.join(', '),
     }))
   const nextRow = useRef(team.tasks.length)
+  const used = team.attempts.length
+  const remaining = Math.max(0, team.objective.maxAttempts - used)
+  const onePass = rows.length + 2
   function update(key: number, changes: Partial<PlanRow>) {
     setDraft(rows.map((row) => (row.key === key ? { ...row, ...changes } : row)))
     setError('')
@@ -445,8 +464,22 @@ function PlanEditor({ team, machines, busy, send }: { team: Team; machines: stri
   return (
     <form className="flex min-w-0 flex-col gap-3" onSubmit={approve}>
       <div>
-        <h3 className="text-base font-medium">Proposed plan</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-medium">Proposed plan</h3>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              if (await send({ type: 'plan' })) {
+                setDraft(undefined)
+                setError('')
+              }
+            }}
+          >
+            Request a new plan
+          </Button>
+        </div>
         {team.plan && <p className="mt-1 whitespace-pre-wrap wrap-anywhere text-fg-2">{team.plan}</p>}
+        {draft && <p className="mt-1 text-xs text-fg-2">Requesting a new plan replaces these task edits.</p>}
       </div>
       {rows.map((row, index) => (
         <fieldset className={`${card} grid gap-3 sm:grid-cols-2`} key={row.key}>
@@ -502,12 +535,25 @@ function PlanEditor({ team, machines, busy, send }: { team: Team; machines: stri
           {error}
         </p>
       )}
+      <div id={budgetId} className="space-y-1 text-sm text-fg-2">
+        <p>{attemptBudget}</p>
+        <p>
+          {used} of {team.objective.maxAttempts} attempts used. One pass needs {onePass} more for the proposed tasks, verification
+          and briefing.
+        </p>
+        {rows.length > 0 && remaining < onePass && (
+          <p role="status" className="rounded-md bg-warn-tint p-2 text-fg-1">
+            The attempt limit is too low for one pass. Increase it in Edit objective or reduce the number of tasks before
+            approving.
+          </p>
+        )}
+      </div>
       <p className="text-sm text-fg-2">
         Team may correct failed checks within budget and place the verified result on a dedicated local branch. No push or
         deployment.
       </p>
       <div className={actions}>
-        <Button type="submit" variant="primary" disabled={busy || rows.length === 0}>
+        <Button type="submit" variant="primary" disabled={busy || rows.length === 0} aria-describedby={budgetId}>
           Approve and dispatch
         </Button>
         <Button

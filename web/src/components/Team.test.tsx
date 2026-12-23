@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { Action, Team, TeamView } from '../teamContract'
+import type { Action, Attempt, Team, TeamView } from '../teamContract'
 import { TeamDelivery } from './Team'
 
 vi.mock('@tanstack/react-router', () => ({ Link: ({ children }: { children: ReactNode }) => <a>{children}</a> }))
@@ -53,6 +53,21 @@ const original: Team = {
   docsReview: '',
   briefing: '',
   problem: '',
+}
+const proposed: Team = { ...original, phase: 'proposed', plan: 'Build the package.', tasks: [task] }
+const planner: Attempt = {
+  id: 'planner-1',
+  role: 'planner',
+  task: '',
+  machine: 'local',
+  agent: 'codex',
+  thread: '',
+  base: original.base,
+  started: 0,
+  updated: 0,
+  state: 'finished',
+  result: '',
+  error: '',
 }
 
 function open(initial: Team | null, onAction?: (action: Action) => Team | Response) {
@@ -146,10 +161,82 @@ test.each([null, 'complete'] as const)('starts a new milestone from %s with the 
   })
   if (phase) fireEvent.click(await screen.findByRole('button', { name: 'New milestone' }))
   await screen.findByRole('heading', { name: 'Start a team milestone' })
+  expect(screen.getByLabelText('Attempt limit')).toHaveValue(12)
   fireEvent.change(screen.getByLabelText('Outcome'), { target: { value: 'Ship the SDK' } })
   fireEvent.change(screen.getByLabelText('Evidence required'), { target: { value: objective.criteria } })
   fireEvent.change(screen.getByLabelText('Authority and limits'), { target: { value: objective.limits } })
   fireEvent.click(screen.getByRole('button', { name: 'Save milestone' }))
   expect(await screen.findByRole('heading', { name: 'Ship the SDK' })).toBeInTheDocument()
   expect(posts().at(-1)).toMatchObject({ rev: phase ? 1 : 0, action: { type: 'save', objective: { verifier: 'codex' } } })
+})
+
+test('edits an objective from a proposal and returns to draft on save', async () => {
+  const { posts } = open(proposed, (action) => {
+    if (action.type !== 'save') throw new Error('Expected save')
+    return { ...original, rev: 2, objective: action.objective }
+  })
+  await screen.findByRole('heading', { name: 'Proposed plan' })
+  fireEvent.change(screen.getByLabelText('Task title'), { target: { value: 'Unsaved task edit' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit objective' }))
+  expect(screen.queryByRole('button', { name: 'Approve and dispatch' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByLabelText('Task title')).toHaveValue('Unsaved task edit')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit objective' }))
+  fireEvent.change(screen.getByLabelText('Attempt limit'), { target: { value: '15' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save objective' }))
+  expect(await screen.findByRole('button', { name: 'Request manager plan' })).toBeEnabled()
+  expect(posts()).toMatchObject([{ rev: 1, action: { type: 'save', objective: { maxAttempts: 15 } } }])
+  expect(screen.queryByRole('heading', { name: 'Proposed plan' })).toBeNull()
+})
+
+test('keeps task edits if replanning fails and resets them when a new proposal arrives', async () => {
+  let blocked = true
+  const { posts } = open({ ...proposed, attempts: [planner] }, (action) => {
+    if (action.type !== 'plan') throw new Error('Expected plan')
+    if (blocked) {
+      blocked = false
+      return Response.json({ error: 'Resolve open decisions before planning' }, { status: 409 })
+    }
+    return {
+      ...proposed,
+      rev: 3,
+      tasks: [{ ...task, title: 'Build release archives' }],
+      attempts: [planner, { ...planner, id: 'planner-2' }],
+    }
+  })
+  await screen.findByRole('heading', { name: 'Proposed plan' })
+  fireEvent.change(screen.getByLabelText('Task title'), { target: { value: 'Unsaved task edit' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Request a new plan' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Resolve open decisions before planning')
+  expect(screen.getByLabelText('Task title')).toHaveValue('Unsaved task edit')
+  fireEvent.click(screen.getByRole('button', { name: 'Request a new plan' }))
+  expect(await screen.findByDisplayValue('Build release archives')).toBeInTheDocument()
+  expect(screen.queryByDisplayValue('Unsaved task edit')).toBeNull()
+  expect(posts().map(({ action }) => action)).toEqual([{ type: 'plan' }, { type: 'plan' }])
+})
+
+test('warns when prior attempts and the edited plan exceed the limit for one pass', async () => {
+  open({ ...proposed, objective: { ...objective, maxAttempts: 5 }, attempts: [planner, { ...planner, id: 'planner-2' }] })
+  await screen.findByRole('heading', { name: 'Proposed plan' })
+  expect(screen.getByText('2 of 5 attempts used.', { exact: false })).toBeInTheDocument()
+  expect(screen.queryByRole('status')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Add task' }))
+  expect(screen.getByRole('status')).toHaveTextContent('too low for one pass')
+  expect(screen.getByRole('button', { name: 'Approve and dispatch' })).toHaveAccessibleDescription(
+    expect.stringContaining('One pass needs 4 more'),
+  )
+})
+
+test.each(['pause', 'stop'] as const)('can %s from review', async (type) => {
+  const { posts } = open({ ...original, phase: 'review' }, (action) => {
+    if (action.type !== type) throw new Error(`Expected ${type}`)
+    return { ...original, rev: 2, phase: 'paused' }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: type === 'pause' ? 'Pause' : 'Stop' }))
+  if (type === 'stop') {
+    expect(posts()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Stop active attempts' }))
+  }
+  expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  expect(posts()).toMatchObject([{ action: { type } }])
 })
