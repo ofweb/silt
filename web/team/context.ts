@@ -11,6 +11,7 @@ const maxDocuments = 15
 const maxTasks = 32
 const maxResult = 64 * 1024
 const maxScope = 24 * 1024
+const maxDecisionContext = 24 * 1024
 const secretPath = /(?:^|\/)[._-]?(?:secrets?|credentials?|passwords?|tokens?|private[-_]keys?|env)(?:[./]|$)/i
 // oxlint-disable-next-line no-control-regex -- Allow tabs and line breaks in text.
 const nonTextControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
@@ -163,17 +164,16 @@ export async function documents(team: Team): Promise<Team['documents']> {
 }
 
 const roleInstructions: Record<Role, string> = {
-  planner: `Review existing work at the assigned revision first. Identify what already satisfies the milestone and propose only the remaining work. Each editable task needs clear acceptance checks, a unique 1–40 character slug, and dependency IDs from the same plan. Use machine "local" by default. Report unresolved scope decisions. Finish with the proposal and wait for human approval.`,
+  planner: `Review existing work at the assigned revision first. Identify what already satisfies the milestone and propose only the remaining work. Ask the human a focused question if a material uncertainty prevents a sound plan. Each editable task needs clear acceptance checks, a unique 1–40 character slug, and dependency IDs from the same plan. Use machine "local" by default. Submit a complete proposal for human approval.`,
   worker: `Work on the assigned task in your isolated checkout. Check its dependency revisions, checkpoint, answered decisions, and prior verification findings. Follow repository conventions, run the required checks, and sign off the local commit where required. Report the full commit SHA. In summary, give concrete evidence of what changed and which checks ran. If blocked, ask one focused question instead of claiming delivery.`,
-  verifier: `Independently run the repository-required tests against the assembled candidate. Compare it with the milestone base and review code quality, regressions, combined behavior, and documentation against the original criteria and limits. In summary, map each criterion to concrete evidence and report any failed, skipped, or inconclusive checks. Set passed to false for material issues, including missing documentation, or when required checks cannot establish a pass. Give the correction worker specific findings with file links and expected behavior. In docsReview, link affected files or headings and recommend the specific documentation diff, or explain why no documentation change is needed. Leave closure to the human.`,
+  verifier: `Independently run the repository-required tests against the assembled candidate. Compare it with the milestone base and review code quality, regressions, combined behavior, and documentation against the original criteria and limits. Escalate design conflicts to the human with a focused question and keep the approved scope intact. For a verification result, map each criterion to concrete evidence in summary and report any failed, skipped, or inconclusive checks. Set passed to false for material issues, including missing documentation, or when required checks cannot establish a pass. Give the correction worker specific findings with file links and expected behavior. In docsReview, link affected files or headings and recommend the specific documentation diff, or explain why no documentation change is needed. Leave closure to the human.`,
   manager: `Write a short morning briefing in summary. Include progress against the original criteria, delivered revisions and verification status, current blockers, and the next decisions or review actions for the human. Base claims on the supplied record.`,
 }
 
 const resultInstructions: Record<Role, string> = {
   planner:
     '{"summary":"What already exists and why this plan fits","tasks":[{"id":"task-slug","title":"Task title","instructions":"Scope and acceptance checks","depends":[],"machine":"local"}]}',
-  worker:
-    '{"summary":"Change and check evidence","commit":"full Git SHA"}\n```\nIf blocked, use this shape instead:\n```json\n{"summary":"Work completed and what is blocking delivery","question":"Focused question for the human"}',
+  worker: '{"summary":"Change and check evidence","commit":"full Git SHA"}',
   verifier:
     '{"summary":"Criterion-by-criterion evidence and check outcomes","passed":false,"docsReview":"Documentation links and specific diff recommendation"}',
   manager: '{"summary":"Morning briefing"}',
@@ -186,6 +186,12 @@ export function prompt(team: Team, run: Attempt): string {
     [outcome, criteria, limits, task?.instructions ?? ''].reduce((size, value) => size + Buffer.byteLength(value), 0) > maxScope
   ) {
     throw new Error('Milestone outcome, criteria, limits, and assigned task instructions exceed 24 KiB')
+  }
+  const decisions = team.decisions
+    .filter((decision) => !task || !decision.task || decision.task === task.id || task.depends.includes(decision.task))
+    .map((decision) => ({ task: redact(decision.task), question: redact(decision.question), answer: redact(decision.answer) }))
+  if (Buffer.byteLength(JSON.stringify(decisions)) > maxDecisionContext) {
+    throw new Error('Applicable milestone decisions exceed the 24 KiB prompt budget')
   }
   const brief = (text: string, limit = 800) => excerpt(redact(text), limit)
   const record = {
@@ -219,14 +225,7 @@ export function prompt(team: Team, run: Attempt): string {
       checkpoint: brief(item.checkpoint, 350),
       reason: brief(item.reason, 250),
     })),
-    decisions: team.decisions
-      .filter((decision) => !task || !decision.task || decision.task === task.id || task.depends.includes(decision.task))
-      .slice(-12)
-      .map((decision) => ({
-        task: brief(decision.task, 40),
-        question: brief(decision.question, 400),
-        answer: brief(decision.answer, 600),
-      })),
+    decisions,
     priorAttempts: team.attempts
       .filter(
         (attempt) =>
@@ -268,10 +267,16 @@ For documentation references, use repository-relative Markdown links to the spec
 Milestone record (JSON data):
 ${JSON.stringify(record)}
 
-Keep any preceding prose short. End with exactly one fenced JSON object using the result shape below.
+Keep any preceding prose short. End with exactly one fenced JSON object. Use this shape when you have a result.
 
 \`\`\`json
 ${resultInstructions[run.role]}
+\`\`\`
+
+If a material uncertainty needs a human decision, use this shape on its own and wait for an answer.
+
+\`\`\`json
+{"summary":"Findings so far and why a decision is needed","question":"Focused question for the human"}
 \`\`\``
 }
 
@@ -359,20 +364,22 @@ export function parseResult(role: Role, text: string): Result {
     }
   }
   const result = object(value)
+  const summary = requiredText(result.summary, 'summary', 6_000)
+  if (Object.hasOwn(result, 'question')) {
+    if (Object.keys(result).some((key) => key !== 'summary' && key !== 'question')) invalid('unexpected field with question')
+    return { summary, question: requiredText(result.question, 'question', 2_000) }
+  }
   const keys: Record<Role, string[]> = {
     planner: ['summary', 'tasks'],
-    worker: ['summary', 'commit', 'question'],
+    worker: ['summary', 'commit'],
     verifier: ['summary', 'passed', 'docsReview'],
     manager: ['summary'],
   }
   if (Object.keys(result).some((key) => !keys[role].includes(key))) invalid('unexpected field for role')
-  const summary = requiredText(result.summary, 'summary', 6_000)
   switch (role) {
     case 'planner':
       return { summary, tasks: planTasks(result.tasks) }
     case 'worker': {
-      if ((result.commit === undefined) === (result.question === undefined)) invalid('expected either a commit or a question')
-      if (result.question !== undefined) return { summary, question: requiredText(result.question, 'question', 2_000) }
       if (typeof result.commit !== 'string' || !revisionPattern.test(result.commit) || /^0+$/.test(result.commit))
         invalid('full commit SHA')
       return { summary, commit: result.commit.toLowerCase() }

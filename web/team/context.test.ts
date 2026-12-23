@@ -199,14 +199,53 @@ test('grounds role prompts in original scope, revisions, and relevant history', 
   ])
     assert.ok(worker.includes(value), value)
   assert.doesNotMatch(worker, /Unrelated answer|\/private\/project/)
-  assert.match(prompt(milestone, attempt({ role: 'planner', task: '' })), /wait for human approval/)
+  assert.match(prompt(milestone, attempt({ role: 'planner', task: '' })), /Ask the human a focused question.*human approval/)
   assert.match(worker, /sign off the local commit/)
   const verifier = prompt(milestone, attempt({ role: 'verifier', task: '' }))
   assert.match(verifier, /Independently run the repository-required tests against the assembled candidate/)
   assert.match(verifier, /Set passed to false for material issues, including missing documentation/)
+  assert.match(verifier, /Escalate design conflicts to the human.*keep the approved scope intact/)
   assert.match(prompt(milestone, attempt({ role: 'manager', task: '' })), /morning briefing/)
   milestone.objective.limits = 'x'.repeat(24 * 1024)
   assert.throws(() => prompt(milestone, attempt()), /exceed 24 KiB/)
+})
+
+test('preserves every applicable decision and rejects an over-budget decision record', () => {
+  const milestone = team('/private/project')
+  milestone.tasks = [
+    {
+      id: 'focus',
+      title: 'Focus',
+      instructions: 'Restore focus.',
+      depends: ['shared'],
+      machine: 'local',
+      stage: 'ready',
+      reason: '',
+      checkpoint: '',
+      commit: '',
+    },
+  ]
+  const answer = 'Preserve keyboard focus across tab changes. '.repeat(20) + 'This includes pinned tabs.'
+  const question = 'Which tab changes must preserve focus? '.repeat(15) + 'Does that include pinned tabs?'
+  milestone.decisions = [
+    { id: 'first', task: '', question, answer, created: 1 },
+    ...Array.from({ length: 15 }, (_, index) => ({
+      id: `step-${index}`,
+      task: index % 2 ? 'focus' : 'shared',
+      question: 'Where should focus go?',
+      answer: `Use focus target ${index}.`,
+      created: index + 2,
+    })),
+    { id: 'other', task: 'other', question: 'Unrelated question', answer: 'Unrelated answer', created: 17 },
+  ]
+  const worker = prompt(milestone, attempt())
+  assert.ok(worker.includes(question))
+  assert.ok(worker.includes(answer))
+  for (let index = 0; index < 15; index++) assert.ok(worker.includes(`Use focus target ${index}.`))
+  assert.doesNotMatch(worker, /Unrelated answer/)
+  assert.match(prompt(milestone, attempt({ role: 'verifier', task: '' })), /Unrelated answer/)
+  milestone.decisions[0].answer = 'é'.repeat(13 * 1024)
+  assert.throws(() => prompt(milestone, attempt()), /Applicable milestone decisions exceed the 24 KiB prompt budget/)
 })
 
 test('parses the explicit final fenced result and bare results for each role', () => {
@@ -282,4 +321,18 @@ test('rejects malformed, ambiguous, and invalid claims', () => {
     assert.throws(() => parseResult('worker', JSON.stringify({ summary: 'Worker result', ...claim })), /Invalid agent result/)
   }
   assert.throws(() => parseResult('manager', '{"summary":" "}'), /Invalid agent result/)
+})
+
+test('accepts a question as the sole result alternative for every role', () => {
+  const result = { summary: 'The current design requires a choice.', question: 'Which dialog owns keyboard focus?' }
+  const payload = JSON.stringify(result)
+  for (const role of ['planner', 'worker', 'verifier', 'manager'] as const) {
+    assert.match(prompt(team('/private/project'), attempt({ role })), /"question":"Focused question for the human"/)
+    assert.deepEqual(parseResult(role, payload), result)
+    assert.deepEqual(parseResult(role, `Human decision needed.\n\n\`\`\`json\n${payload}\n\`\`\``), result)
+    for (const claim of [{ tasks: [] }, { commit: base }, { passed: false }, { docsReview: 'No change needed.' }]) {
+      assert.throws(() => parseResult(role, JSON.stringify({ ...result, ...claim })), /unexpected field with question/)
+    }
+    assert.throws(() => parseResult(role, JSON.stringify({ ...result, question: '' })), /Invalid agent result: question/)
+  }
 })
