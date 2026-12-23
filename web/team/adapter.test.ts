@@ -125,6 +125,7 @@ test('rejects unsafe IDs and does not expose a failed daemon response body', asy
   const adapter = makeAdapter(origin, 'mock-daemon-token', launch.clone)
   await assert.rejects(adapter.launch(launch), /full thread ID/)
   await assert.rejects(adapter.observe({ ...attempt, thread: '../../unsafe' }), /full thread ID/)
+  await assert.rejects(adapter.observe({ ...attempt, thread: `${thread.slice(1)}\n` }), /full thread ID/)
   await assert.rejects(adapter.stop(attempt), { message: `Silt rejected POST ${path}/agent/stop (HTTP 401)` })
   assert.deepEqual(calls, ['/api/agents/start', `${path}/agent/stop`])
 })
@@ -216,16 +217,21 @@ async function checkouts(t: TestContext) {
   git(clone, 'add', 'fixture')
   git(clone, 'commit', '-qm', 'base')
   const base = git(clone, 'rev-parse', 'HEAD')
-  const isolated = join(clone, '.silt', 'checkouts', thread)
-  const isolatedGit = join(clone, '.git', 'silt', 'clones', `${thread}.git`)
+  const isolated = await placeCheckout(clone, base, thread)
+  await writeFile(join(isolated, 'fixture'), 'worker change\n')
+  git(isolated, 'commit', '-qam', 'worker')
+  return { clone, isolated, base, commit: git(isolated, 'rev-parse', 'HEAD') }
+}
+
+async function placeCheckout(clone: string, base: string, id: string) {
+  const isolated = join(clone, '.silt', 'checkouts', id)
+  const isolatedGit = join(clone, '.git', 'silt', 'clones', `${id}.git`)
   await mkdir(isolated, { recursive: true })
   await mkdir(join(isolatedGit, '..'), { recursive: true })
   git(isolated, 'init', '-q', '--separate-git-dir', isolatedGit)
   await writeFile(join(isolatedGit, 'objects', 'info', 'alternates'), `${join(clone, '.git', 'objects')}\n`)
   git(isolated, 'checkout', '-q', '--detach', base)
-  await writeFile(join(isolated, 'fixture'), 'worker change\n')
-  git(isolated, 'commit', '-qam', 'worker')
-  return { clone, isolated, base, commit: git(isolated, 'rev-parse', 'HEAD') }
+  return isolated
 }
 
 test('imports only the worker HEAD object from a full Silt checkout path', async (t) => {
@@ -273,4 +279,72 @@ test('rejects a worker’s claim of a different commit and a HEAD outside its as
   await rm(isolated, { recursive: true })
   await symlink(clone, isolated, 'dir')
   assert.equal((await adapter.observe(run)).state, 'failed')
+})
+
+test('requires a clean verifier checkout at the assigned candidate and allows ignored build files', async (t) => {
+  const { clone, isolated, base } = await checkouts(t)
+  const final = '{"summary":"Tests passed","passed":true}'
+  mockObservation(t, [entry('assistant', final)])
+  const adapter = makeAdapter(origin, 'mock-daemon-token', clone)
+  const run = { ...attempt, role: 'verifier' as const, base }
+  assert.deepEqual(await adapter.observe(run), {
+    state: 'failed',
+    result: '',
+    error: 'The verifier checkout HEAD differs from the candidate',
+  })
+
+  git(isolated, 'checkout', '-q', '--detach', base)
+  const gitDir = git(isolated, 'rev-parse', '--absolute-git-dir')
+  await writeFile(join(gitDir, 'info', 'exclude'), 'build.log\n')
+  await writeFile(join(isolated, 'build.log'), 'ignored build output\n')
+  assert.deepEqual(await adapter.observe(run), { state: 'finished', result: final, error: '' })
+
+  const dirty = { state: 'failed', result: '', error: 'The verifier checkout has uncommitted changes' }
+  await writeFile(join(isolated, 'fixture'), 'modified tracked file\n')
+  assert.deepEqual(await adapter.observe(run), dirty)
+  git(isolated, 'add', 'fixture')
+  assert.deepEqual(await adapter.observe(run), dirty)
+  git(isolated, 'restore', '--staged', '--worktree', 'fixture')
+  await writeFile(join(isolated, 'new-test'), 'untracked file\n')
+  assert.deepEqual(await adapter.observe(run), dirty)
+})
+
+test('a verifier cannot finish from a missing checkout, nested directory or symlink', async (t) => {
+  const { clone, isolated, base } = await checkouts(t)
+  mockObservation(t, [entry('assistant', '{"summary":"Tests passed","passed":true}')])
+  const adapter = makeAdapter(origin, 'mock-daemon-token', clone)
+  const run = { ...attempt, role: 'verifier' as const, base }
+  const failed = { state: 'failed', result: '', error: 'Could not inspect the isolated verifier checkout' }
+  await rm(isolated, { recursive: true })
+  assert.deepEqual(await adapter.observe(run), failed)
+  await mkdir(isolated)
+  assert.deepEqual(await adapter.observe(run), failed)
+  await rm(isolated, { recursive: true })
+  await symlink(clone, isolated, 'dir')
+  assert.deepEqual(await adapter.observe(run), failed)
+})
+
+test('recovers a unique local checkout by exact attempt label without starting a thread', async (t) => {
+  const { clone, base } = await checkouts(t)
+  const otherClone = await checkouts(t)
+  const other = 'a'.repeat(32)
+  const unmatched = 'b'.repeat(32)
+  await placeCheckout(otherClone.clone, otherClone.base, other)
+  await placeCheckout(clone, base, unmatched)
+  const reply = (id: string, label: string) => ({ id, repo: 'same-project', location: 'here', labels: { attempt: label } })
+  const rows = [reply(other, attempt.id), reply(unmatched, `${attempt.id}0`), reply('../../unsafe', attempt.id)]
+  const calls = mockDaemon(t, (endpoint, init) => {
+    assert.equal(endpoint, '/api/threads')
+    assert.equal(init.method, 'GET')
+    return Response.json(rows)
+  })
+  const adapter = makeAdapter(origin, 'mock-daemon-token', clone)
+  const run = { ...attempt, thread: '', state: 'launching' as const }
+  assert.equal(await adapter.recover(run), null)
+  rows.push(reply(thread, attempt.id))
+  assert.equal(await adapter.recover(run), thread)
+  rows.push(reply(unmatched, attempt.id))
+  assert.equal(await adapter.recover(run), null)
+  assert.equal(await adapter.recover({ ...run, machine: 'other' }), null)
+  assert.deepEqual(calls, ['/api/threads', '/api/threads', '/api/threads'])
 })

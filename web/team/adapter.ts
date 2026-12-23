@@ -38,10 +38,22 @@ interface History {
   }[]
 }
 
+interface ThreadSummary {
+  id: string
+  location: string
+  labels?: Record<string, string>
+}
+
+type LocalAdapter = Pick<Runtime, 'launch' | 'observe' | 'steer' | 'stop'> & {
+  recover(run: Attempt): Promise<string | null>
+}
+
+function isFullId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 32 && /^[0-9a-f]{32}$/.test(value)
+}
+
 function threadId(value: unknown): string {
-  if (typeof value !== 'string' || value.length !== 32 || !/^[0-9a-f]+$/.test(value)) {
-    throw new Error('Silt did not provide a full thread ID')
-  }
+  if (!isFullId(value)) throw new Error('Silt did not provide a full thread ID')
   return value
 }
 
@@ -82,12 +94,17 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trimEnd()
 }
 
-async function importWorkerHead(clone: string, run: Attempt, commit: string): Promise<void> {
-  const root = await realpath(clone)
-  const checkout = join(root, '.silt', 'checkouts', threadId(run.thread))
+async function isolatedCheckout(root: string, id: string): Promise<string> {
+  const checkout = join(root, '.silt', 'checkouts', threadId(id))
   if ((await realpath(checkout)) !== checkout || (await git(checkout, 'rev-parse', '--show-toplevel')) !== checkout) {
     throw new Error('The isolated checkout could not be verified')
   }
+  return checkout
+}
+
+async function importWorkerHead(clone: string, run: Attempt, commit: string): Promise<void> {
+  const root = await realpath(clone)
+  const checkout = await isolatedCheckout(root, run.thread)
   const head = await git(checkout, 'rev-parse', '--verify', 'HEAD^{commit}')
   if (commit !== head || head === run.base.toLowerCase()) throw new Error('Worker commit must be the isolated checkout HEAD')
   await git(checkout, 'merge-base', '--is-ancestor', run.base, head)
@@ -125,7 +142,7 @@ function workerResult(text: string): { commit?: string; question?: string } | un
   }
 }
 
-export function makeAdapter(url: string, token: string, clone: string): Pick<Runtime, 'launch' | 'observe' | 'steer' | 'stop'> {
+export function makeAdapter(url: string, token: string, clone: string): LocalAdapter {
   const root = resolve(clone)
   async function request<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: object): Promise<T> {
     const response = await fetch(new URL(path, url), {
@@ -177,6 +194,28 @@ export function makeAdapter(url: string, token: string, clone: string): Pick<Run
         }),
       )
     },
+    async recover(run) {
+      if (run.machine !== 'local' || !isFullId(run.id)) return null
+      const listing = await request<ThreadSummary[]>('/api/threads')
+      if (!Array.isArray(listing)) throw new Error('Silt returned an invalid thread listing')
+      const ids = new Set(
+        listing
+          .filter((entry) => entry?.location === 'here' && entry.labels?.attempt === run.id && isFullId(entry.id))
+          .map((entry) => entry.id),
+      )
+      if (ids.size === 0) return null
+
+      // The listing's repo name can be shared by multiple clones.
+      const clone = await realpath(root)
+      let found: string | null = null
+      for (const id of ids) {
+        const checkout = await isolatedCheckout(clone, id).catch(() => null)
+        if (!checkout) continue
+        if (found) return null
+        found = id
+      }
+      return found
+    },
     async observe(run) {
       const path = threadPath(run)
       const live = await request<Live>(`${path}/live`)
@@ -227,6 +266,26 @@ export function makeAdapter(url: string, token: string, clone: string): Pick<Run
           await importWorkerHead(root, run, answer.commit.toLowerCase())
         } catch {
           return observed('failed', 'Could not import the worker commit from its isolated HEAD on the assigned base')
+        }
+      }
+      if (run.role === 'verifier') {
+        try {
+          const checkout = await isolatedCheckout(await realpath(root), run.thread)
+          const head = await git(checkout, 'rev-parse', '--verify', 'HEAD^{commit}')
+          if (head !== run.base.toLowerCase()) return observed('failed', 'The verifier checkout HEAD differs from the candidate')
+          const status = await git(
+            checkout,
+            '--no-optional-locks',
+            '-c',
+            'core.fsmonitor=false',
+            'status',
+            '--porcelain',
+            '--untracked-files=normal',
+            '--ignore-submodules=none',
+          )
+          if (status) return observed('failed', 'The verifier checkout has uncommitted changes')
+        } catch {
+          return observed('failed', 'Could not inspect the isolated verifier checkout')
         }
       }
       return observed('finished', '', result)
