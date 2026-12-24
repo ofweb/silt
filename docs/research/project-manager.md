@@ -20,6 +20,7 @@ The earlier review of [personal at 25b21222](https://github.com/ofweb/silt/tree/
 
 ## Who owns what
 
+- **System owner and architect.** Sune owns the overall direction and architecture of the system, including how components fit together across repositories.
 - **Project manager.** Owns the project roadmap, features and priorities across repositories.
 - **Tech lead.** Owns the architecture, design rules and coding standards of one repository.
 - **Worker.** Implements stories within the agreed scope and repository rules.
@@ -43,7 +44,7 @@ Project managers and tech leads should retrieve the rationale behind decisions a
 
 ## Open questions
 
-- **Shared decisions.** Who owns the interface between repositories and checks the combined result? If compatibility adds work, when can the leads and project manager resolve it together and when should they ask Sune?
+- **Delegated decisions.** Which interface changes can tech leads agree on within the existing architecture? When should they consult Sune? Who verifies that the components work together?
 
 - **Standing authority.** If asked to keep repositories tidy, may the manager inspect, propose, archive or delete? What evidence permits each action? What happens when a checkout is offline?
 - **Ownership.** Should the server absorb the experimental Manager or should a separate coordinator use Silt as a worker? Compare recovery, duplicate state and the ongoing cost of rebasing the fork.
