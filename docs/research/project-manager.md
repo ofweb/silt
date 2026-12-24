@@ -57,7 +57,11 @@ This example illustrates the preferred level of detail. The connection design re
 
 **Consequences.** The server must tolerate disconnections and distinguish an unavailable environment from a failed assignment.
 
-## Research and investigation
+## Research, investigations and experiments
+
+Each must leave a result that someone can use after the session ends. A negative or inconclusive result still matters. Preserve what the evidence establishes and what remains unknown.
+
+Silt’s [Deep research](../guide/deep-research.md) already keeps source gathering in separate threads and produces a report with checked citations. It could supply evidence for an investigation.
 
 A question can start work before anyone commits to a feature. For example, can a hosted worker reach a development board without exposing the home network?
 
