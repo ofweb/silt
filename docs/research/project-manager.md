@@ -22,10 +22,22 @@ The earlier review of [personal at 25b21222](https://github.com/ofweb/silt/tree/
 
 - **System owner and architect.** Sune owns the overall direction and architecture of the system, including how components fit together across repositories.
 - **Project manager.** Owns the project roadmap, features and priorities across repositories.
-- **Tech lead.** Owns the architecture, design rules and coding standards of one repository.
+- **Tech lead.** Owns the architecture, design rules and coding standards of a repository or component.
 - **Worker.** Implements stories within the agreed scope and repository rules.
 
 Sune works directly with both project managers and tech leads. Either can raise a concern or ask him for clarification. They work together on assignments that span their responsibilities.
+
+A role defines responsibilities. A discussion, assignment or review can start a session. Each session can end independently. Several sessions can act as tech lead for the same component at once. Each needs access to the same decisions, current design and outstanding reviews.
+
+## From feature request to delivery
+
+1. The project manager requests a feature and explains the intended outcome.
+2. The affected tech leads assess how it fits. Sune can explore each component with them to understand its design, protocols and trade-offs.
+3. The project manager and tech leads draft and review stories together before delegating them. They check that the stories cover the feature and fit the architecture.
+4. Once Sune is satisfied with the architecture and the team has reviewed the stories, workers implement them. Plan on the team doing the implementation. Sune rarely has time to write code.
+5. The tech leads and project manager review both the result and the story. Did the implementation follow the design? Did the story capture what the feature needed? What evidence supports each conclusion?
+
+The review process must work even when a model readily agrees with a suggestion. Give reviewers the original rationale, agreed constraints and evidence to compare against the proposal.
 
 ## Working preferences
 
@@ -33,7 +45,7 @@ Use existing subscriptions and native harnesses first. Keep agy for Google AI Pr
 
 Separate reasoning and execution at task boundaries when remote tools fall short. For example, a hosted agent can propose a patch, a build server can compile it and a hardware bench can test it. A fresh reviewer needs the exact revision and measurements.
 
-Project managers and tech leads should retrieve the rationale behind decisions and challenge reversals, including the owner’s. Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
+Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
 
 ## Tests for the design
 
@@ -44,6 +56,8 @@ Project managers and tech leads should retrieve the rationale behind decisions a
 
 ## Open questions
 
+- **Architecture approval.** When does an existing design give the team enough direction to proceed? Which changes need a new discussion with Sune?
+- **Concurrent reviews.** How should two sessions acting as tech lead for the same component reconcile conflicting conclusions before workers start?
 - **Delegated decisions.** Which interface changes can tech leads agree on within the existing architecture? When should they consult Sune? Who verifies that the components work together?
 
 - **Standing authority.** If asked to keep repositories tidy, may the manager inspect, propose, archive or delete? What evidence permits each action? What happens when a checkout is offline?
