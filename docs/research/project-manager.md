@@ -47,6 +47,24 @@ Story review is the main opportunity to catch conflicts before work starts. The 
 
 If the team discovers a conflict during implementation, pause the affected work. Independent work can continue. Keep the question open across sessions. Decide whom to notify and when based on which work the issue affects.
 
+### Example ADR style
+
+This example illustrates the preferred level of detail. The connection design remains open.
+
+**Decision.** Execution environments establish outbound connections to the server.
+
+**Rationale.** Environments may sit behind NAT or firewalls. Personal machines can join and leave independently without exposing a service.
+
+**Consequences.** The server must tolerate disconnections and distinguish an unavailable environment from a failed assignment.
+
+## Research and investigation
+
+A question can start work before anyone commits to a feature. For example, can a hosted worker reach a development board without exposing the home network?
+
+Run the investigation in a separate session when the research would crowd out the design discussion. Bring the answer, supporting evidence and remaining uncertainty back to the discussion. Keep detailed findings available for follow-up.
+
+An investigation can range from a single feasibility check to a project in its own right. Evidence that rules out an approach can settle the question. A finding alone gives no authority to implement a feature or change an approved decision.
+
 ## Working preferences
 
 Use existing subscriptions and native harnesses first. Keep agy for Google AI Pro. Explore hosted environments for agy, Claude and Codex. Check unattended access, credentials, skills, transfers, cancellation, costs and result retrieval before relying on any provider. A targeted Codex fork such as Qudiks is an option if a specific limitation warrants the maintenance.
