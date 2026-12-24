@@ -59,6 +59,8 @@ This example illustrates the preferred level of detail. The connection design re
 
 ## Research, investigations and experiments
 
+Only project managers and tech leads can commission research, investigations and experiments. Workers raise questions that require a separate assignment with either role.
+
 Each must leave a result that someone can use after the session ends. A negative or inconclusive result still matters. Preserve what the evidence establishes and what remains unknown.
 
 Silt’s [Deep research](../guide/deep-research.md) already keeps source gathering in separate threads and produces a report with checked citations. It could supply evidence for an investigation.
