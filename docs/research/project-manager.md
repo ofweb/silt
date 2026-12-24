@@ -39,13 +39,19 @@ A role defines responsibilities. A discussion, assignment or review can start a 
 
 The review process must work even when a model readily agrees with a suggestion. Give reviewers the original rationale, agreed constraints and evidence to compare against the proposal.
 
+## Decisions and story review
+
+Sune approves changes to ADRs, PDRs and other project documents in discussion. He approves the substance. An agent can write up that agreement without a separate wording review. Keep documents short. Record goals, high-level decisions and the reasons behind them. Include implementation details only when Sune explicitly decides them.
+
+Story review is the main opportunity to catch conflicts before work starts. The project manager and tech leads compare each story with the approved goals, decisions and rationale. If a story conflicts with them, revise it within the agreed design or hold it for discussion with Sune. If evidence calls the design itself into question, explain the issue and hold work that depends on the disputed assumption.
+
+If the team discovers a conflict during implementation, pause the affected work. Independent work can continue. Keep the question open across sessions. Decide whom to notify and when based on which work the issue affects.
+
 ## Working preferences
 
 Use existing subscriptions and native harnesses first. Keep agy for Google AI Pro. Explore hosted environments for agy, Claude and Codex. Check unattended access, credentials, skills, transfers, cancellation, costs and result retrieval before relying on any provider. A targeted Codex fork such as Qudiks is an option if a specific limitation warrants the maintenance.
 
 Separate reasoning and execution at task boundaries when remote tools fall short. For example, a hosted agent can propose a patch, a build server can compile it and a hardware bench can test it. A fresh reviewer needs the exact revision and measurements.
-
-Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
 
 ## Tests for the design
 
