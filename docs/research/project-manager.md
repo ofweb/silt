@@ -1,6 +1,6 @@
 # A personal engineering workspace
 
-Discussion notes, 23 December 2026. These goals guide exploration. We have yet to choose an architecture or authorise implementation.
+Discussion notes, 24 December 2026. These goals guide exploration. We have yet to choose an architecture or authorise implementation.
 
 ## Where the experiment stands
 
@@ -18,21 +18,32 @@ The earlier review of [personal at 25b21222](https://github.com/ofweb/silt/tree/
 - **Programmatic access.** Expose every UI action to authorised clients and automations under the same rules. Support passive, reactive and proactive behaviour per responsibility. GitHub events, email and shared files are examples. An event grants no authority.
 - **Native tools.** Prefer each model’s familiar harness, shell, editor and search tools. Use Silt’s sandbox to constrain access. Add workspace tools for capabilities the harness lacks.
 
+## Who owns what
+
+- **Project manager.** Owns the project roadmap, features and priorities across repositories.
+- **Tech lead.** Owns the architecture, design rules and coding standards of one repository.
+- **Worker.** Implements stories within the agreed scope and repository rules.
+
+Sune works directly with both project managers and tech leads. Either can raise a concern or ask him for clarification. They work together on assignments that span their responsibilities.
+
 ## Working preferences
 
 Use existing subscriptions and native harnesses first. Keep agy for Google AI Pro. Explore hosted environments for agy, Claude and Codex. Check unattended access, credentials, skills, transfers, cancellation, costs and result retrieval before relying on any provider. A targeted Codex fork such as Qudiks is an option if a specific limitation warrants the maintenance.
 
 Separate reasoning and execution at task boundaries when remote tools fall short. For example, a hosted agent can propose a patch, a build server can compile it and a hardware bench can test it. A fresh reviewer needs the exact revision and measurements.
 
-A manager should retrieve the rationale behind decisions and challenge reversals, including the owner’s. Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
+Project managers and tech leads should retrieve the rationale behind decisions and challenge reversals, including the owner’s. Keep short project documents current. Record confirmed choices once, flag proposed changes to intent and tell affected workers when direction changes. Preserve pending reviews across sessions.
 
 ## Tests for the design
 
 1. Close the laptop with an unresolved design question and local edits. Continue by voice, commission research and decide by phone. Overnight, advance authorised work from accessible files. Keep heavy computation off the bedroom NUC. In the morning, show verified results, failures, drift and decisions across projects.
 2. Return after six months. Recover the purpose, design and trade-offs from a few short documents.
 3. Work directly with one agent on one project without planning a milestone.
+4. A feature requires a firmware change and a companion app update. Both repositories pass their tests. Can the team show that the new app still works with devices running older firmware?
 
 ## Open questions
+
+- **Shared decisions.** Who owns the interface between repositories and checks the combined result? If compatibility adds work, when can the leads and project manager resolve it together and when should they ask Sune?
 
 - **Standing authority.** If asked to keep repositories tidy, may the manager inspect, propose, archive or delete? What evidence permits each action? What happens when a checkout is offline?
 - **Ownership.** Should the server absorb the experimental Manager or should a separate coordinator use Silt as a worker? Compare recovery, duplicate state and the ongoing cost of rebasing the fork.
