@@ -242,6 +242,8 @@ pub enum Event {
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
+    #[error("agent command channel unavailable")]
+    AgentChannelClosed,
     #[error(transparent)]
     Store(#[from] silt_store::StoreError),
     #[error(transparent)]
@@ -2117,7 +2119,10 @@ impl Core {
             }
             Request::AutomationVersion => Response::ok(1),
             Request::AutomationExecute { .. } => Response::error("automation requires the daemon router"),
-            Request::AutomationReceipt { operation } => to_response(crate::automation::receipt(&self.data_dir, operation).await),
+            Request::AutomationReceipt { operation } => match self.pending_start(operation) {
+                Some(result) => Response::ok(result),
+                None => to_response(crate::automation::receipt(&self.data_dir, operation).await),
+            },
             Request::AutomationBinding { dispatch } => to_response(crate::automation::binding(self, dispatch).await),
             Request::Ping => Response::ok("pong"),
             Request::Compact => to_response(self.compact().await),

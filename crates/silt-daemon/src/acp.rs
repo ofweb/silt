@@ -268,7 +268,7 @@ const BACKGROUND_CHECK: Duration = Duration::from_secs(3);
 
 /// A prompt an agent was started with.
 struct First {
-    dispatch: Option<uuid::Uuid>,
+    dispatch: Option<(uuid::Uuid, uuid::Uuid)>,
     prompt: String,
     plan: bool,
     attachments: Given,
@@ -319,6 +319,13 @@ const PLAN_FIRST: &str = "Before you change anything, write a plan for this and 
                           that change them until I approve the plan.";
 
 impl AcpRun {
+    pub(crate) fn revoke_dispatch(&mut self) {
+        self.active_dispatch = None;
+        if self.first.as_ref().is_some_and(|first| first.dispatch.is_some()) {
+            self.first = None;
+        }
+    }
+
     /// The state shown for the run: a working agent with a request or a
     /// question open waits on the person (ADR 0022).
     fn shown(&self) -> AgentState {
@@ -1042,7 +1049,7 @@ impl Core {
         plan: StartPlan,
         placed: AgentPlaced,
         public_id: uuid::Uuid,
-        dispatch: Option<uuid::Uuid>,
+        dispatch: Option<(uuid::Uuid, uuid::Uuid)>,
     ) -> Result<String, CoreError> {
         let StartPlan { info, mut options, workspace, attachments, continues, copy_to, reach, place, account } = plan;
         let AgentPlaced { thread, checkout_id, checkout } = placed;
@@ -1421,13 +1428,38 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn pending_start(&self, operation: uuid::Uuid) -> Option<silt_client::automation::Outcome> {
+        self.acp.iter().find_map(|(thread, run)| {
+            let (dispatch, id) = run.first.as_ref()?.dispatch?;
+            (id == operation && (run.state.running() || run.sign_in.is_some()))
+                .then(|| silt_client::automation::Outcome::Pending { thread: thread.to_string(), dispatch, run: run.public_id })
+        })
+    }
+
     /// Sends the prompt the agent was started with.
     async fn send_first(&mut self, thread: ThreadId, first: First) -> Result<(), CoreError> {
         match first.author {
             Some(author) => self.send_prompt(thread, &author, &first.prompt, first.attachments).await?,
             None => {
-                self.acp_prompt_for_dispatch(&thread.to_string(), &first.prompt, first.plan, first.attachments, first.dispatch)
-                    .await?;
+                let selector = thread.to_string();
+                let sent = self
+                    .acp_prompt_for_dispatch(&selector, &first.prompt, first.plan, first.attachments, first.dispatch.map(|d| d.0))
+                    .await;
+                if let Some((dispatch, operation)) = first.dispatch {
+                    use silt_client::automation::{Delivery, Outcome};
+                    let result = match sent {
+                        Ok("sent") => Outcome::Delivered {
+                            thread: selector,
+                            dispatch,
+                            run: self.acp[&thread].public_id,
+                            disposition: Delivery::Sent,
+                        },
+                        Err(CoreError::AgentChannelClosed) => crate::automation::closed_channel(selector),
+                        _ => Outcome::Unknown,
+                    };
+                    crate::automation::save(&self.data_dir, operation, result).await?;
+                }
+                sent?;
             }
         }
         Ok(())
@@ -1673,7 +1705,19 @@ impl Core {
         run.suggestion = None;
         run.last_said.clear();
         run.last_prompt = Some((prompt.clone(), attachments.clone()));
-        send(run, Command::Prompt { text: prompt, attachments });
+        let command = Command::Prompt { text: prompt, attachments };
+        if dispatch.is_some() {
+            if !run.handle.as_ref().is_some_and(|handle| handle.send(command)) {
+                run.active_dispatch = None;
+                run.last_prompt = None;
+                run.state = AgentState::Error;
+                run.error = Some("agent command channel unavailable".into());
+                self.agent_changed(thread).await;
+                return Err(CoreError::AgentChannelClosed);
+            }
+        } else {
+            send(run, command);
+        }
         self.agent_changed(thread).await;
         Ok(())
     }
@@ -1715,6 +1759,11 @@ impl Core {
 
     pub(crate) async fn acp_command(&mut self, selector: &str, command: Command) -> Result<&'static str, CoreError> {
         let thread = self.find_thread(selector)?;
+        if command == Command::Stop
+            && let Some(run) = self.acp.get_mut(&thread)
+        {
+            run.revoke_dispatch();
+        }
         // Stopping an agent waiting to be signed in drops the sign-in with it.
         if command == Command::Stop
             && let Some(run) = self.acp.get_mut(&thread).filter(|run| run.sign_in.is_some())
@@ -2716,6 +2765,7 @@ impl Core {
             AcpEvent::Agent(silt_acp::Event::Milestone(_)) => {}
             AcpEvent::Agent(silt_acp::Event::Exited) => {
                 let run = self.acp.get_mut(&thread).expect("caller checked");
+                run.active_dispatch = None;
                 run.background.clear();
                 run.subagents.clear();
                 run.state = AgentState::Stopped;

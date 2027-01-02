@@ -593,6 +593,10 @@ impl Core {
     /// Starts the thread's agent again, loading its session, now that it
     /// signed in, or asking it to sign in by `method` first.
     async fn restart_agent(&mut self, thread: ThreadId, method: Option<String>, copilot: Option<CopilotAuth>) {
+        // Retire authority before any fallible part of process replacement.
+        let run = self.acp.get_mut(&thread).expect("caller checked");
+        run.public_id = uuid::Uuid::new_v4();
+        run.revoke_dispatch();
         if let Err(error) = self.close_agent_session(thread).await {
             tracing::warn!(%error, "could not close the agent's session");
         }

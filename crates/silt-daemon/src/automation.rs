@@ -103,11 +103,21 @@ async fn bind_dispatch(dir: &Path, thread: &str, run: Uuid, dispatch: Uuid) -> R
 fn refused(thread: Option<String>, phase: Phase, kind: Option<silt_proto::StartErrorKind>, reason: &str) -> Outcome {
     Outcome::Rejected { thread, phase, startup: kind, diagnostic: reason.into() }
 }
+pub(crate) fn closed_channel(thread: String) -> Outcome {
+    refused(Some(thread), Phase::Submit, None, "agent command channel closed before submission")
+}
+
 pub(crate) async fn execute(agents: &Reach, files: &Reach, id: Uuid, work: Operation) -> Result<Outcome, CoreError> {
     let request = work.clone();
     if let Some(prior) = agents
         .call("claim automation operation", move |core| {
-            Box::pin(async move { on_disk(&core.data_dir, move |dir| claim(dir, id, &request)).await })
+            Box::pin(async move {
+                let prior = on_disk(&core.data_dir, move |dir| claim(dir, id, &request)).await?;
+                Ok::<_, CoreError>(match prior {
+                    Some(Outcome::Unknown) => Some(core.pending_start(id).unwrap_or(Outcome::Unknown)),
+                    other => other,
+                })
+            })
         })
         .await??
     {
@@ -115,26 +125,32 @@ pub(crate) async fn execute(agents: &Reach, files: &Reach, id: Uuid, work: Opera
     }
     let result = match work {
         Operation::Create(spec) => create(agents, files, spec).await?,
-        Operation::Prompt { thread, dispatch, text } => prompt(agents, files, thread, dispatch, text).await?,
+        Operation::Prompt { thread, dispatch, text } => match prompt(agents, files, thread.clone(), dispatch, id, text).await {
+            Err(CoreError::AgentChannelClosed) => closed_channel(thread),
+            result => result?,
+        },
     };
+    // A pending operation keeps its reservation. Only the ready handler can finalize it.
+    if matches!(result, Outcome::Pending { .. }) {
+        return Ok(result);
+    }
     let saved = result.clone();
     agents
-        .call("record automation receipt", move |core| {
-            Box::pin(async move {
-                on_disk(&core.data_dir, move |dir| {
-                    db(dir)?
-                        .execute(
-                            "UPDATE operations SET result=?2 WHERE id=?1",
-                            params![id.to_string(), serde_json::to_string(&saved).map_err(CoreError::HookInput)?],
-                        )
-                        .map_err(db_error)?;
-                    Ok::<_, CoreError>(())
-                })
-                .await
-            })
-        })
+        .call("record automation receipt", move |core| Box::pin(async move { save(&core.data_dir, id, saved).await }))
         .await??;
     Ok(result)
+}
+pub(crate) async fn save(dir: &Path, id: Uuid, saved: Outcome) -> Result<(), CoreError> {
+    on_disk(dir, move |dir| {
+        db(dir)?
+            .execute(
+                "UPDATE operations SET result=?2 WHERE id=?1",
+                params![id.to_string(), serde_json::to_string(&saved).map_err(CoreError::HookInput)?],
+            )
+            .map_err(db_error)?;
+        Ok::<_, CoreError>(())
+    })
+    .await
 }
 async fn create(agents: &Reach, files: &Reach, spec: Create) -> Result<Outcome, CoreError> {
     let options = StartOptions {
@@ -172,7 +188,14 @@ async fn create(agents: &Reach, files: &Reach, spec: Create) -> Result<Outcome, 
         )),
     }
 }
-async fn prompt(agents: &Reach, files: &Reach, thread: String, dispatch: Uuid, text: String) -> Result<Outcome, CoreError> {
+async fn prompt(
+    agents: &Reach,
+    files: &Reach,
+    thread: String,
+    dispatch: Uuid,
+    operation: Uuid,
+    text: String,
+) -> Result<Outcome, CoreError> {
     let selector = thread.clone();
     let status = agents
         .call("inspect automation thread", move |core| Box::pin(async move { core.thread_status(&selector).await }))
@@ -219,8 +242,8 @@ async fn prompt(agents: &Reach, files: &Reach, thread: String, dispatch: Uuid, t
                     if !bind_dispatch(&core.data_dir, &thread, run, dispatch).await? {
                         return Ok(Outcome::Conflict);
                     }
-                    match core.acp_start_bound(plan, placed, run, Some(dispatch)).await {
-                        Ok(_) => Ok(Outcome::Delivered { thread, dispatch, run, disposition: Delivery::Started }),
+                    match core.acp_start_bound(plan, placed, run, Some((dispatch, operation))).await {
+                        Ok(_) => Ok(Outcome::Pending { thread, dispatch, run }),
                         Err(_) => Ok(Outcome::Unknown),
                     }
                 })

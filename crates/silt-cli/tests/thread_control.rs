@@ -498,8 +498,12 @@ async fn automation_recovers_lost_replies_and_invalidates_the_old_run() {
     client.set_settled(&thread, false).await.unwrap();
 
     let next = Operation::Prompt { thread: thread.clone(), dispatch: Uuid::new_v4(), text: "Hello again".into() };
-    let result = client.execute(Uuid::new_v4(), next).await.unwrap().result;
-    assert!(matches!(result,Outcome::Delivered{run:r,..} if r!=run), "{result:?}");
+    let resume_id = Uuid::new_v4();
+    let result = client.execute(resume_id, next).await.unwrap().result;
+    let Outcome::Pending { run: resumed, .. } = result else { panic!("{result:?}") };
+    assert_ne!(resumed, run);
+    idle();
+    assert!(matches!(client.reconcile(resume_id).await.unwrap().result, Outcome::Delivered { run, .. } if run == resumed));
     assert!(client.dispatch(dispatch).await.unwrap().is_none());
 }
 

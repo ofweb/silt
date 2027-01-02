@@ -224,6 +224,11 @@ impl Core {
         state.merge(&change);
         let state = state.clone();
         self.personal.pending.insert(thread);
+        if Mine::of(Some(&state)).settled
+            && let Some(run) = self.acp.get_mut(&thread)
+        {
+            run.revoke_dispatch();
+        }
         self.keep_thread_state(&state, true).await;
         self.announce(BusEvent::Threads);
         // Sent now rather than at the next interval.
@@ -384,7 +389,14 @@ impl Core {
     }
 
     fn take_thread_state(&mut self, other: &ThreadState) -> bool {
-        self.personal.states.entry(other.thread).or_insert_with(|| ThreadState::new(other.thread)).merge(other)
+        let changed = self.personal.states.entry(other.thread).or_insert_with(|| ThreadState::new(other.thread)).merge(other);
+        if changed
+            && self.personal.mine(other.thread).settled
+            && let Some(run) = self.acp.get_mut(&other.thread)
+        {
+            run.revoke_dispatch();
+        }
+        changed
     }
 
     async fn thread_marks_synced(&mut self, sent: Vec<(ThreadId, SeenMark)>, fetched: Result<Vec<ThreadSeen>, String>) {

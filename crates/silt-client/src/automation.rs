@@ -36,15 +36,34 @@ pub enum Phase {
     Plan,
     Prepare,
     Start,
+    Submit,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     Unknown,
-    Created { thread: String },
-    Delivered { thread: String, dispatch: Uuid, run: Uuid, disposition: Delivery },
-    Rejected { thread: Option<String>, phase: Phase, startup: Option<silt_proto::StartErrorKind>, diagnostic: String },
+    Created {
+        thread: String,
+    },
+    /// Startup is outstanding. Reconcile this operation before taking further action.
+    Pending {
+        thread: String,
+        dispatch: Uuid,
+        run: Uuid,
+    },
+    Delivered {
+        thread: String,
+        dispatch: Uuid,
+        run: Uuid,
+        disposition: Delivery,
+    },
+    Rejected {
+        thread: Option<String>,
+        phase: Phase,
+        startup: Option<silt_proto::StartErrorKind>,
+        diagnostic: String,
+    },
     Conflict,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
